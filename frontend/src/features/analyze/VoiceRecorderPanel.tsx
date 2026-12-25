@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Mic,
@@ -19,29 +19,32 @@ interface VoiceRecorderPanelProps {
   disabled?: boolean;
 }
 
-type LangOption = "auto" | "en" | "hi" | "kn";
+type LangOption = "en" | "hi" | "kn";
 
 const LANGUAGE_OPTIONS: { id: LangOption; label: string; sub: string }[] = [
-  { id: "auto", label: "Auto", sub: "Detect" },
   { id: "en", label: "English", sub: "EN" },
   { id: "hi", label: "हिन्दी", sub: "Hindi" },
   { id: "kn", label: "ಕನ್ನಡ", sub: "Kannada" },
 ];
 
+function getInitialVoiceLang(): LangOption {
+  try {
+    const saved = localStorage.getItem("legallens_lang");
+    if (saved === "hi" || saved === "kn" || saved === "en") {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "en";
+}
+
 export function VoiceRecorderPanel({
   onTranscriptReceived,
   disabled = false,
 }: VoiceRecorderPanelProps) {
-  // Initialize language selection from localStorage if user chose Hindi or Kannada in the app header
-  const [selectedLang, setSelectedLang] = useState<LangOption>(() => {
-    try {
-      const saved = localStorage.getItem("legallens_lang");
-      if (saved === "kn" || saved === "hi" || saved === "en") return saved as LangOption;
-    } catch {
-      // ignore
-    }
-    return "auto";
-  });
+  // Strictly enforce explicit language selection ('en' | 'hi' | 'kn') — never auto-detect
+  const [selectedLang, setSelectedLang] = useState<LangOption>(getInitialVoiceLang);
 
   const {
     isRecording,
@@ -55,7 +58,7 @@ export function VoiceRecorderPanel({
     stopRecording,
     cancelRecording,
   } = useVoiceRecorder({
-    languageHint: selectedLang === "auto" ? undefined : selectedLang,
+    languageHint: selectedLang,
     onTranscriptionSuccess: (result: TranscribeResult) => {
       onTranscriptReceived(result.transcript, {
         code: result.language,
@@ -65,17 +68,9 @@ export function VoiceRecorderPanel({
     },
   });
 
-  // Sync if app language changes in localStorage
-  useEffect(() => {
-    const handleStorage = () => {
-      const saved = localStorage.getItem("legallens_lang");
-      if (saved === "kn" || saved === "hi" || saved === "en") {
-        setSelectedLang(saved as LangOption);
-      }
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, []);
+  const handleSelectLanguage = (optId: LangOption) => {
+    setSelectedLang(optId);
+  };
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -89,10 +84,8 @@ export function VoiceRecorderPanel({
         return "ಕನ್ನಡ (Kannada)";
       case "hi":
         return "हिन्दी (Hindi)";
-      case "en":
-        return "English";
       default:
-        return "Auto-Detect";
+        return "English";
     }
   };
 
@@ -100,7 +93,7 @@ export function VoiceRecorderPanel({
     <div className="w-full mb-3 select-none">
       {/* Recording / In-Progress Ribbon */}
       <AnimatePresence mode="wait">
-        {isRecording && (
+        {isRecording ? (
           <motion.div
             key="recording-state"
             initial={{ opacity: 0, height: 0 }}
@@ -166,9 +159,7 @@ export function VoiceRecorderPanel({
               </button>
             </div>
           </motion.div>
-        )}
-
-        {isTranscribing && (
+        ) : isTranscribing ? (
           <motion.div
             key="transcribing-state"
             initial={{ opacity: 0, height: 0 }}
@@ -186,9 +177,7 @@ export function VoiceRecorderPanel({
               </span>
             </div>
           </motion.div>
-        )}
-
-        {error && (
+        ) : error ? (
           <motion.div
             key="error-state"
             initial={{ opacity: 0, y: -4 }}
@@ -215,9 +204,7 @@ export function VoiceRecorderPanel({
               <X className="h-4 w-4" />
             </button>
           </motion.div>
-        )}
-
-        {detectedLanguage && !isRecording && !isTranscribing && (
+        ) : detectedLanguage ? (
           <motion.div
             key="success-banner"
             initial={{ opacity: 0, y: -4 }}
@@ -238,7 +225,7 @@ export function VoiceRecorderPanel({
               Transcript inserted below. Review and edit before submitting.
             </span>
           </motion.div>
-        )}
+        ) : null}
       </AnimatePresence>
 
       {/* Main Microphone & Language Bar (Shown when idle) */}
@@ -272,7 +259,7 @@ export function VoiceRecorderPanel({
                   key={opt.id}
                   type="button"
                   disabled={disabled}
-                  onClick={() => setSelectedLang(opt.id)}
+                  onClick={() => handleSelectLanguage(opt.id)}
                   title={`Record voice in ${opt.label}`}
                   className={cn(
                     "px-2.5 py-1 rounded text-xs font-mono transition-all cursor-pointer",
@@ -281,7 +268,7 @@ export function VoiceRecorderPanel({
                       : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground border border-border/60",
                   )}
                 >
-                  <span>{opt.label}</span>
+                  <span data-no-translate="true">{opt.label}</span>
                 </button>
               );
             })}

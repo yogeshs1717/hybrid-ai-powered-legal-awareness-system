@@ -1,0 +1,93 @@
+{
+  "core_mva_cases": [
+    {
+      "id": "mva_185_drunk_driving_en",
+      "language": "en",
+      "scenario": "Traffic police stopped my bike and issued a Rs 10000 challan for drunk driving without conducting any breathalyzer test or medical blood test.",
+      "expected_domain": "traffic_enforcement",
+      "expected_issue": "drunk_driving_breathalyzer_dispute",
+      "expected_sections": ["185", "203"],
+      "expect_indic_script": false
+    },
+    {
+      "id": "mva_185_drunk_driving_hi",
+      "language": "hi",
+      "scenario": "ट्रैफिक पुलिस ने बिना ब्रेथ एनालाइजर या मेडिकल ब्लड टेस्ट किए शराब पीकर गाड़ी चलाने का 10000 रुपये का चालान काट दिया।",
+      "expected_domain": "traffic_enforcement",
+      "expected_issue": "drunk_driving_breathalyzer_dispute",
+      "expected_sections": ["185", "203"],
+      "expect_indic_script": true
+    },
+    {
+      "id": "mva_185_drunk_driving_kn",
+      "language": "kn",
+      "scenario": "ಸಂಚಾರ ಪೊಲೀಸರು ಯಾವುದೇ ಬ್ರೀತ್‌ಅನಲೈಜರ್ ಅಥವಾ ವೈದ್ಯಕೀಯ ರಕ್ತ ಪರೀಕ್ಷೆ ಮಾಡದೆ ಕುಡಿದು ವಾಹನ ಚಾಲನೆ ಎಂದು 10000 ದಂಡ ವಿಧಿಸಿದ್ದಾರೆ.",
+      "expected_domain": "traffic_enforcement",
+      "expected_issue": "drunk_driving_breathalyzer_dispute",
+      "expected_sections": ["185", "203"],
+      "expect_indic_script": true
+    },
+    {
+      "id": "mva_digilocker_morth_en",
+      "language": "en",
+      "scenario": "Traffic police refused to accept my driving licence and RC shown in DigiLocker and mParivahan app and issued a challan.",
+      "expected_domain": "traffic_enforcement",
+      "expected_issue": "digital_documents_refusal_digilocker_mparivahan",
+      "expected_sections": ["139_cmvr", "130", "206"],
+      "expect_indic_script": false
+    },
+    {
+      "id": "mva_digilocker_morth_hi",
+      "language": "hi",
+      "scenario": "ट्रैफिक पुलिस ने डिजिलॉकर में दिखाया मेरा ड्राइविंग लाइसेंस और आरसी मानने से इनकार कर दिया और चालान काट दिया।",
+      "expected_domain": "traffic_enforcement",
+      "expected_issue": "digital_documents_refusal_digilocker_mparivahan",
+      "expected_sections": ["139_cmvr", "130", "206"],
+      "expect_indic_script": true
+    },
+    {
+      "id": "mva_digilocker_morth_kn",
+      "language": "kn",
+      "scenario": "ಟ್ರಾಫಿಕ್ ಪೊಲೀಸರು ಡಿಜಿಲಾಕರ್ ಮತ್ತು ಎಂ-ಪರಿವಾಹನದಲ್ಲಿ ತೋರಿಸಿದ ನನ್ನ ಡ್ರೈವಿಂಗ್ ಲೈಸೆನ್ಸ್ ಸ್ವೀಕರಿಸದೆ ದಂಡ ವಿಧಿಸಿದ್ದಾರೆ.",
+      "expected_domain": "traffic_enforcement",
+      "expected_issue": "digital_documents_refusal_digilocker_mparivahan",
+      "expected_sections": ["139_cmvr", "130", "206"],
+      "expect_indic_script": true
+    },
+    {
+      "id": "mva_127_towing_en",
+      "language": "en",
+      "scenario": "I was sitting inside my parked car when traffic police started towing my vehicle with a crane without any notice.",
+      "expected_domain": "traffic_enforcement",
+      "expected_issue": "unlawful_towing_occupant_inside_vehicle",
+      "expected_sections": ["127", "207"],
+      "expect_indic_script": false
+    },
+    {
+      "id": "mva_127_towing_hi",
+      "language": "hi",
+      "scenario": "मैं अपनी कार के अंदर बैठा था लेकिन फिर भी ट्रैफिक पुलिस ने मेरी गाड़ी को क्रेन से टो कर लिया।",
+      "expected_domain": "traffic_enforcement",
+      "expected_issue": "unlawful_towing_occupant_inside_vehicle",
+      "expected_sections": ["127", "207"],
+      "expect_indic_script": true
+    },
+    {
+      "id": "mva_127_towing_kn",
+      "language": "kn",
+      "scenario": "ನಾನು ಕಾರಿನ ಒಳಗೆ ಕುಳಿತಿದ್ದರೂ ಟ್ರಾಫಿಕ್ ಪೊಲೀಸರು ನನ್ನ ವಾಹನವನ್ನು ಟೋ ಮಾಡಿದರು.",
+      "expected_domain": "traffic_enforcement",
+      "expected_issue": "unlawful_towing_occupant_inside_vehicle",
+      "expected_sections": ["127", "207"],
+      "expect_indic_script": true
+    }
+  ],
+  "edge_cases": {
+    "empty": "",
+    "whitespace": "                         ",
+    "too_short": "help challan",
+    "gibberish": "asdf qwerty zxcvbnm blargle flargle random nonlegal words 12345",
+    "hinglish": "Traffic police ne bina breathalyzer test kiye mera 10000 ka challan kaat diya aur gaadi rok li.",
+    "kanglish": "Traffic police nan bike key kaddidare mathe receipt illade fine hakidare."
+  }
+}

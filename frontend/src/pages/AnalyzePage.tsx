@@ -7,6 +7,7 @@ import { ScenarioInput } from "@/features/analyze/ScenarioInput";
 import { AnalysisStages } from "@/features/analyze/AnalysisStages";
 import { ResultView } from "@/features/analyze/ResultView";
 import { AnalyzeErrorCard } from "@/features/analyze/AnalyzeError";
+import { setAppLanguage } from "@/components/Translation";
 
 export function AnalyzePage() {
   const location = useLocation();
@@ -27,10 +28,10 @@ export function AnalyzePage() {
   }, [initialScenario, isPending, isSuccess, data, analyze]);
 
   useEffect(() => {
-    if (isSuccess) {
+    if (isSuccess && data) {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
-  }, [isSuccess]);
+  }, [isSuccess, data]);
 
   const handleReset = () => {
     reset();
@@ -84,9 +85,10 @@ export function AnalyzePage() {
 
             <div className="mx-auto max-w-2xl">
               <ScenarioInput
-                onSubmit={(s, lang) => {
+                onSubmit={(s, inputLanguage) => {
                   setSubmittedScenario(s);
-                  analyze.mutate({ scenario: s, language: lang });
+                  void setAppLanguage("en");
+                  analyze.mutate({ scenario: s, inputLanguage });
                 }}
                 loading={isPending}
                 initialValue={submittedScenario || initialScenario || ""}

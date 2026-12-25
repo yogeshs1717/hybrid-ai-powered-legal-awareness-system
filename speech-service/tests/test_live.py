@@ -57,18 +57,17 @@ class TestLiveWhisperTranscriber(unittest.TestCase):
         self.assertTrue(self.transcriber.is_loaded)
 
     def test_live_transcribe_audio_file(self):
-        """Verifies transcribe executes without error on a real WAV file."""
+        """Verifies transcribe executes without error on a real WAV file with forced language."""
         wav_data = generate_tone_wav(duration_s=1.5, freq_hz=300.0)
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
             f.write(wav_data)
             temp_path = f.name
 
         try:
-            transcript, lang, prob, duration = self.transcriber.transcribe(temp_path)
+            transcript, lang, prob, duration = self.transcriber.transcribe(temp_path, language="en")
             # Duration should be close to 1.5s
             self.assertGreater(duration, 0.5)
-            # Language code should be a string (e.g. 'en')
-            self.assertIsInstance(lang, str)
+            self.assertEqual(lang, "en")
             self.assertGreaterEqual(prob, 0.0)
             self.assertLessEqual(prob, 1.0)
             self.assertIsInstance(transcript, str)

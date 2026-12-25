@@ -130,6 +130,7 @@ class IssueDetector:
                 ngram_range=(1, 2),
                 sublinear_tf=True,
                 stop_words="english",
+                token_pattern=r"(?u)(?:[a-zA-Z]{2,}|[\u0900-\u097F\u0C80-\u0CFF]+)",
             )
             self._prototype_matrix = self._vectorizer.fit_transform(self._corpus_texts)
 
@@ -262,7 +263,7 @@ class IssueDetector:
                 adj -= 0.25
             if iid == "cinema_hall_water_confiscation_mrp" and not has_any(["cinema", "multiplex", "theater", "water bottle"]):
                 adj -= 0.35
-            if iid == "e_commerce_refusal_of_open_box_delivery" and not has_any(["open box", "open-box"]):
+            if iid == "e_commerce_refusal_of_open_box_delivery" and not has_any(["open box", "open-box", "parcel", "stone", "soap", "brick", "delivered"]):
                 adj -= 0.25
             if iid == "two_wheeler_pillion_helmet_challan_dispute" and not has_any(["pillion", "passenger on bike", "sitting behind"]):
                 adj -= 0.20
@@ -276,12 +277,12 @@ class IssueDetector:
                 adj += 0.35
             if iid == "ecommerce_fake_seller_fraud" and has_any(["fake seller", "fake listing", "rental listing", "fake pg", "nobroker", "marketplace"]):
                 adj += 0.35
-            if iid == "recruitment_job_offer_fraud" and has_any(["recruitment", "job offer", "registration fee", "employment agency", "hr recruiter"]):
-                adj += 0.25
+            if iid == "recruitment_job_offer_fraud" and has_any(["recruitment", "job offer", "registration fee", "employment agency", "hr recruiter", "part time job"]):
+                adj += 0.35
             if iid in ("sim_swap_fraud", "identity_theft") and has_any(["sim swap", "duplicate sim", "network lost", "cloned sim"]):
                 adj += 0.25
-            if iid == "sextortion_fraud" and has_any(["sextortion", "video call", "morphed", "naked", "pornograph", "nude"]):
-                adj += 0.25
+            if iid in ("sextortion_fraud", "deepfake_extortion") and has_any(["sextortion", "video call", "morphed", "naked", "pornograph", "nude", "morphing", "morphed my photo", "blackmail", "blackmailing"]):
+                adj += 0.35
             if iid == "qr_code_fraud" and has_any(["qr code", "qr", "scan to receive"]):
                 adj += 0.25
             if iid == "card_cloning_skimming" and has_any(["skimming", "cloning", "pos transaction while abroad", "international pos", "physical card was securely in my pocket"]):
@@ -302,20 +303,30 @@ class IssueDetector:
                 adj += 0.25
 
             # Consumer
+            if iid in ("e_commerce_refusal_of_open_box_delivery", "unfair_trade_practice", "defective_product") and has_any(["stone", "soap", "brick", "bar of soap", "wrong item", "empty box", "fake product", "counterfeit", "open box", "parcel", "courier", "missing item"]):
+                adj += 0.35
             if iid in ("defective_product", "defective_mobile_green_line_display_after_update") and has_any(["defective", "motherboard", "stopped working in", "dead unit", "hardware"]):
                 adj += 0.22
             if iid in ("unfair_trade_practice", "defective_product") and has_any(["second-hand car", "second hand car", "altered odometer", "odometer", "certified vehicle"]):
                 adj += 0.35
+            if iid in ("automobile_manufacturing_defect_lemon_vehicle", "defective_product") and has_any(["engine fault", "dealer not doing repairs", "lemon", "manufacturing defect", "bought a new vehicle"]):
+                adj += 0.35
             if iid in ("dark_patterns_hidden_charges", "unfair_trade_practice") and has_any(["convenience fees", "convenience fee", "hidden charges", "drip pricing"]):
                 adj += 0.35
-            if iid == "service_deficiency" and has_any(["repair agency", "technician", "ac repair", "servicing", "service was bad", "broadband", "slow speed", "clutch plate", "clutch pedal", "power surge", "voltage fluctuation", "transformer", "bescom", "non-maintenance charges", "sms alert fees", "sms fees", "account penalties"]):
+            if iid == "hotel_restaurant_mandatory_service_charge" and has_any(["service charge", "mandatory service charge", "restaurant", "food bill"]):
+                adj += 0.35
+            if iid in ("refund_denial", "e_commerce_refusal_of_open_box_delivery") and has_any(["refund", "refuses to refund", "money back", "cancelled my paid order", "canceled my order and did not issue a refund", "did not issue a refund", "money not refunded"]):
+                adj += 0.35
+            if iid == "medical_negligence_deficiency" and has_any(["doctor", "hospital", "negligence", "wrong medicine", "patient", "harmed", "died", "treatment"]):
+                adj += 0.35
+            if iid == "service_deficiency" and has_any(["repair agency", "technician", "ac repair", "servicing", "service was bad", "broadband", "slow speed", "clutch plate", "clutch pedal", "power surge", "voltage fluctuation", "transformer", "bescom", "non-maintenance charges", "sms alert fees", "sms fees", "account penalties", "damaged the equipment", "equipment"]):
                 adj += 0.35
             if iid == "misleading_advertisement" and has_any(["advertised", "advertisement", "false claim", "dietary supplement"]):
                 adj += 0.22
             if iid in ("insurance_claim_rejection_dispute", "health_insurance_claim_arbitrary_rejection", "insurance_claim_arbitrary_rejection") and has_any(["health insurance", "mediclaim", "claim rejected", "gall bladder", "surgery claim", "insurance claim"]):
                 adj += 0.25
-            if iid == "flight_delay_cancellation_compensation" and has_any(["flight", "airline", "airport"]):
-                adj += 0.25
+            if iid == "flight_delay_cancellation_compensation" and has_any(["flight", "airline", "airport", "flight delay", "hours delay", "meals"]):
+                adj += 0.35
 
             # Traffic
             if has_any(["bribe", "bribery", "chai paani", "chai-paani", "speed money", "unofficial cash", "illegal gratification", "under the table", "demanded cash", "demanded 500", "demanded 1000", "demanded 2000", "without receipt", "without challan", "cash to let me go", "asking bribe"]):
@@ -351,26 +362,36 @@ class IssueDetector:
                 adj += 0.35
             if iid in ("hsrp_number_plate_challan_dispute", "high_security_registration_plate_hsrp_dispute", "wrongful_challan") and has_any(["hsrp", "number plate", "registration plate"]):
                 adj += 0.35
-            if iid == "illegal_vehicle_key_confiscation_by_constable" and has_any(["keys", "took my keys", "confiscated keys"]):
+            if iid == "traffic_signal_camera_red_light_yellow_light_glitch" and has_any(["red light", "traffic signal was green", "signal was green", "yellow light glitch", "camera sent a fine"]):
+                adj += 0.40
+            if iid in ("seatbelt_helmet_camera_dispute", "wrongful_challan") and has_any(["helmet", "seatbelt", "headgear", "camera challan", "saying that there was no helmet", "wrong challan"]):
                 adj += 0.35
+            if iid == "drunk_driving_breathalyzer_dispute" and has_any(["drunk", "alcohol", "breath", "bac", "breathalyzer"]):
+                adj += 0.25
+            if iid in ("digital_documents_refusal_digilocker_mparivahan", "document_acceptance_or_verification") and has_any(["digilocker", "mparivahan", "digital license", "electronic documents", "failed to produce", "document was shown", "fined for not agreeing"]):
+                adj += 0.35
+            if iid == "illegal_vehicle_key_confiscation_by_constable" and has_any(["keys", "took my keys", "confiscated keys", "bike key", "police constable took away"]):
+                adj += 0.40
             if iid == "unlawful_towing_occupant_inside_vehicle" and has_any(["towed", "towing", "inside vehicle"]):
                 adj += 0.35
             if iid in ("hit_and_run_solatium_fund_claim", "mact_accident_compensation_claim") and has_any(["hit and run", "accident compensation", "solatium", "fatal road crash", "fled without rendering"]):
                 adj += 0.35
 
             # Workplace
-            if iid in ("unpaid_wages", "delayed_wages") and has_any(["unpaid wages", "salary unpaid", "delayed salary", "3 months salary", "wages withheld"]):
-                adj += 0.25
-            if iid in ("unauthorized_deduction", "unilateral_laptop_damage_deduction_exit") and has_any(["deduction", "deducted from salary", "breakage deduction", "damage deduction", "penalty for delayed software"]):
+            if iid in ("unpaid_wages", "delayed_wages") and has_any(["unpaid wages", "salary unpaid", "delayed salary", "3 months salary", "wages withheld", "has not paid salary", "salary for the last", "not paid salary"]):
                 adj += 0.30
-            if iid in ("unlawful_termination_without_due_process", "notice_period_exorbitant_deduction_exit") and has_any(["relieving letter", "experience certificate", "retrenchment", "terminated without retrenchment", "180 days of service"]):
+            if iid in ("unauthorized_deduction", "unilateral_laptop_damage_deduction_exit") and has_any(["deduction", "deducted from salary", "breakage deduction", "damage deduction", "penalty for delayed software", "illegally deducted"]):
+                adj += 0.35
+            if iid in ("unlawful_termination_without_due_process", "notice_period_exorbitant_deduction_exit") and has_any(["relieving letter", "experience certificate", "retrenchment", "terminated without retrenchment", "180 days of service", "resigning", "resigning from the company"]):
                 adj += 0.35
             if iid in ("gratuity_withholding_dispute", "gratuity_withheld_past_5_years_service") and has_any(["gratuity", "5 years service"]):
                 adj += 0.30
             if iid in ("maternity_benefit_paid_leave_denial", "maternity_leave_salary_denial_or_termination") and has_any(["pregnant", "pregnancy", "maternity"]):
                 adj += 0.30
-            if iid in ("overtime_wage_denial", "casual_contract_worker_overtime_wage_theft") and has_any(["overtime", "extra hours", "12 hours daily", "double rate"]):
-                adj += 0.25
+            if iid in ("overtime_wage_denial", "casual_contract_worker_overtime_wage_theft") and has_any(["overtime", "extra hours", "12 hours daily", "12 hours a day", "double rate", "not getting paid overtime"]):
+                adj += 0.35
+            if iid in ("minimum_wage_violation", "floor_wage_violation_remote_gig_contractors") and has_any(["minimum wage", "paying less than the minimum wage", "underpaid"]):
+                adj += 0.35
             if iid == "posh_workplace_sexual_harassment_complaint" and has_any(["sexual harassment", "posh", "internal committee", "icc"]):
                 adj += 0.30
             if iid == "freelance_vendor_non_payment" and has_any(["freelance", "freelancer", "ui designer", "service contract"]):
@@ -383,7 +404,7 @@ class IssueDetector:
                 adj += 0.40
 
             # Contractual
-            if iid == "cheque_bounce_statutory_notice_138" and has_any(["cheque", "dishonoured", "bounced", "insufficient funds", "stop payment", "stop-payment"]):
+            if iid == "cheque_bounce_statutory_notice_138" and has_any(["cheque", "check", "dishonoured", "bounced", "insufficient funds", "stop payment", "stop-payment", "bounced without money"]):
                 adj += 0.35
             if iid == "commercial_debt_interest_claim" and has_any(["commercial interest", "interest on overdue", "interest act", "statutory interest claim", "interest on debt"]):
                 adj += 0.40
@@ -391,11 +412,13 @@ class IssueDetector:
                 adj += 0.40
             if iid in ("non_compete_clause_employment_trade_restraint", "non_compete_clause_dispute") and has_any(["non-compete", "non compete", "liquidated damages 10 lakhs", "restraint of trade"]):
                 adj += 0.35
-            if iid in ("security_deposit_dispute", "landlord_security_deposit_withheld_unjustly", "tenancy_security_deposit_unlawful_deduction") and has_any(["security deposit", "rental deposit", "landlord refused deposit", "water seepage", "plumbing alterations", "walls"]):
+            if iid in ("security_deposit_dispute", "landlord_security_deposit_withheld_unjustly", "tenancy_security_deposit_unlawful_deduction") and has_any(["security deposit", "rental deposit", "landlord refused deposit", "water seepage", "plumbing alterations", "walls", "advance money", "vacating the house", "owner is not returning"]):
                 adj += 0.35
             if iid == "commercial_lease_lock_in_penalty_dispute" and has_any(["locked out", "padlock", "retail store tenant", "lease agreement", "evicted overnight"]):
                 adj += 0.35
-            if iid == "commercial_vendor_raw_material_delivery_default" and has_any(["registered msme", "auto components", "corporate manufacturer", "wholesale grain", "industrial fasteners", "steel bolts", "hydraulic press"]):
+            if iid == "commercial_vendor_raw_material_delivery_default" and has_any(["registered msme", "msme", "auto components", "corporate manufacturer", "wholesale grain", "industrial fasteners", "steel bolts", "hydraulic press"]):
+                adj += 0.45
+            if iid in ("commercial_vendor_raw_material_delivery_default", "breach_of_contract") and has_any(["merchant took the goods", "goods from my shop", "did not pay"]):
                 adj += 0.35
             if iid == "breach_of_contract" and has_any(["commercial land", "registered sale agreement", "refuses to execute", "partnership firm siphoned", "delivery milestone", "unconditional 30-day extension"]):
                 adj += 0.35

@@ -8,7 +8,7 @@ require("dotenv").config();
 
 module.exports = {
   port: parseInt(process.env.PORT || "5000", 10),
-  mlServiceUrl: process.env.ML_SERVICE_URL || "http://localhost:8000",
+  mlServiceUrl: process.env.ML_SERVICE_URL || "http://127.0.0.1:8000",
   mlTimeoutMs: parseInt(process.env.ML_TIMEOUT_MS || "10000", 10),
 
   // Input validation bounds — must match the ML service contract
@@ -18,5 +18,5 @@ module.exports = {
 
   // Rate limiting (CLAUDE.md Section 4.4): 10 requests / minute / IP.
   rateLimitWindowMs: 60 * 1000,
-  rateLimitMax: 10,
+  rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX || "10", 10),
 };

@@ -17,9 +17,11 @@ export interface VoiceRecorderState {
   } | null;
 }
 
+export type SupportedVoiceLanguage = "en" | "hi" | "kn";
+
 export interface UseVoiceRecorderOptions {
   onTranscriptionSuccess?: (result: TranscribeResult) => void;
-  languageHint?: string; // "en" | "hi" | "kn" | "auto"
+  languageHint?: SupportedVoiceLanguage; // strictly "en" | "hi" | "kn"
 }
 
 export function getLanguageLabel(code: string): string {
@@ -225,22 +227,26 @@ export function useVoiceRecorder(options?: UseVoiceRecorderOptions) {
 
         // Stop all hardware tracks and metering immediately
         stopAllAudioResources();
+        setIsRecording(false);
 
         if (recordedBlob.size === 0) {
           setError({
             title: "Empty Recording",
             message: "No audio was captured. Please check that your microphone is unmuted and speak clearly.",
           });
-          setIsRecording(false);
           setIsTranscribing(false);
           return;
         }
 
-        // Send to Speech Service for transcription
+        // Send to Speech Service for transcription with strict selected language
         setIsTranscribing(true);
         try {
+          const selectedLanguage: SupportedVoiceLanguage =
+            optionsRef.current?.languageHint === "hi" || optionsRef.current?.languageHint === "kn"
+              ? optionsRef.current.languageHint
+              : "en";
           const result = await transcribeAudio(recordedBlob, {
-            language: optionsRef.current?.languageHint,
+            language: selectedLanguage,
           });
 
           const langCode = result.language;
@@ -311,16 +317,17 @@ export function useVoiceRecorder(options?: UseVoiceRecorderOptions) {
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") {
       try {
-        // Flush any remaining audio data before stopping
-        if (typeof recorder.requestData === "function") {
-          recorder.requestData();
-        }
         recorder.stop();
       } catch (err) {
         console.warn("Error stopping MediaRecorder:", err);
+        stopAllAudioResources();
+        setIsRecording(false);
       }
+    } else {
+      stopAllAudioResources();
+      setIsRecording(false);
     }
-  }, [clearTimer]);
+  }, [clearTimer, stopAllAudioResources]);
 
   const cancelRecording = useCallback(() => {
     clearTimer();

@@ -35,9 +35,10 @@ export class AnalyzeError extends Error {
 export async function analyzeScenario(
   scenario: string,
   signal?: AbortSignal,
-  language?: string,
+  targetLanguage?: string,
+  inputLanguage?: string,
 ): Promise<AnalyzeResponse> {
-  const timeoutMs = 15000;
+  const timeoutMs = 30000;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -47,8 +48,17 @@ export async function analyzeScenario(
 
   let res: Response;
   try {
-    const payload: { scenario: string; language?: string } = { scenario };
-    if (language) payload.language = language;
+    const payload: {
+      scenario: string;
+      inputLanguage?: string;
+      targetLanguage?: string;
+    } = { scenario };
+    if (targetLanguage) {
+      payload.targetLanguage = targetLanguage;
+    }
+    if (inputLanguage) {
+      payload.inputLanguage = inputLanguage;
+    }
 
     res = await fetch(`${BASE}/analyze`, {
       method: "POST",

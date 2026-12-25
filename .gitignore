@@ -29,3 +29,8 @@ dist/
 *.egg-info/
 node_modules/
 
+# Cloudflare Wrangler & Playwright artifacts
+.wrangler/
+frontend/test-results/
+frontend/playwright-report/
+

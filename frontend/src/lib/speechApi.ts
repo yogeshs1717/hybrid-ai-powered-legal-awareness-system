@@ -86,14 +86,21 @@ export async function transcribeAudio(
     filename = "recording.m4a";
   }
 
-  const formData = new FormData();
-  formData.append("file", audioBlob, filename);
-  if (options?.language && options.language !== "auto") {
-    formData.append("language", options.language);
+  const selectedLang = (options?.language ?? "en").trim().toLowerCase();
+  if (!["en", "hi", "kn"].includes(selectedLang)) {
+    throw new SpeechApiError(
+      `Unsupported speech language '${selectedLang}'. Choose English (en), Hindi (hi), or Kannada (kn).`,
+      "invalid_language",
+      400,
+    );
   }
 
+  const formData = new FormData();
+  formData.append("file", audioBlob, filename);
+  formData.append("language", selectedLang);
+
   const controller = new AbortController();
-  const timeoutMs = 60000; // 60s timeout for local CPU Whisper transcription
+  const timeoutMs = 90000; // 90s timeout for local CPU Whisper transcription
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   if (options?.signal) {
@@ -132,11 +139,23 @@ export async function transcribeAudio(
         "file_too_large",
         413,
       );
+    } else if (response.status === 422) {
+      throw new SpeechApiError(
+        detail || "Could not capture clear text in the selected language. Please speak clearly and try again.",
+        "script_validation_failed",
+        422,
+      );
     } else if (response.status === 503) {
       throw new SpeechApiError(
         detail || "Whisper speech model is still loading or unavailable. Please wait a moment and try again.",
         "model_unavailable",
         503,
+      );
+    } else if (response.status >= 500) {
+      throw new SpeechApiError(
+        detail || `Speech service is unavailable or failed to process audio (HTTP ${response.status}). Ensure speech-service is running on port 8001.`,
+        "server_error",
+        response.status,
       );
     } else {
       throw new SpeechApiError(

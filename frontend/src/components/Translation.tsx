@@ -2,25 +2,6 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { Globe, Check, ChevronDown, Loader2 } from "lucide-react";
 import { useLocation } from "react-router-dom";
 
-declare global {
-  interface Window {
-    google?: {
-      translate?: {
-        TranslateElement: new (
-          options: {
-            pageLanguage: string;
-            includedLanguages: string;
-            autoDisplay: boolean;
-            layout?: number;
-          },
-          elementId: string
-        ) => void;
-      };
-    };
-    googleTranslateElementInit?: () => void;
-  }
-}
-
 export type LangCode = "en" | "hi" | "kn";
 
 export interface LanguageOption {
@@ -35,15 +16,46 @@ export const LANGUAGES: LanguageOption[] = [
   { code: "kn", name: "Kannada", native: "ಕನ್ನಡ" },
 ];
 
-// In-memory cache for translated strings
+// Pristine English cache & node mappings
 const translationCache = new Map<string, string>();
-// Maps any translated text back to its pristine English text
-const toEnglishMap = new Map<string, string>();
+const originalTextMap = new WeakMap<Text, string>();
+const appliedTextMap = new WeakMap<Text, { lang: LangCode; trimmed: string }>();
+const originalAttrMap = new WeakMap<Element, Map<string, string>>();
+const appliedAttrMap = new WeakMap<Element, Map<string, { lang: LangCode; value: string }>>();
+
+const TRANSLATABLE_ATTRS = ["placeholder", "title", "aria-label"] as const;
+const SKIP_TAGS = new Set([
+  "script",
+  "style",
+  "noscript",
+  "svg",
+  "path",
+  "code",
+  "pre",
+  "textarea",
+  "input",
+  "select",
+  "option",
+]);
+
+let activeLang: LangCode = "en";
+let translationEpoch = 0;
+let isMutatingDom = false;
+let domObserver: MutationObserver | null = null;
+let observerTimer: number | null = null;
+let pendingTranslation: Promise<void> | null = null;
+
+function isSkippableText(val: string): boolean {
+  const trimmed = val.trim();
+  return !trimmed || trimmed.length < 2 || /^[\d\s.,:;!?()[\]{}<>\-_/\\|@#$%^&*+=~`'"]+$/.test(trimmed);
+}
 
 /**
- * Remove all Google Translate cookies across all host variations and paths.
+ * Remove any legacy Google Translate cookies across host/path variants so
+ * external widget state can never linger or re-trigger.
  */
 function clearAllGoogleCookies() {
+  if (typeof document === "undefined") return;
   const domain = window.location.hostname;
   const domainVariants = [
     "",
@@ -62,31 +74,30 @@ function clearAllGoogleCookies() {
   }
 }
 
+function isExcludedElement(el: Element | null): boolean {
+  if (!el) return true;
+  if (el.closest("[data-no-translate], [data-language-selector], .notranslate")) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Collect all visible text nodes in the DOM, skipping scripts, styles, SVGs,
- * and the translation component itself.
+ * form inputs, and marked no-translate regions.
  */
-function getTranslatableNodes(root: Node): { node: Text; text: string }[] {
-  const results: { node: Text; text: string }[] = [];
+function getTranslatableTextNodes(root: Node): Text[] {
+  const results: Text[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
       if (!parent) return NodeFilter.FILTER_REJECT;
       const tag = parent.tagName.toLowerCase();
-      if (
-        tag === "script" ||
-        tag === "style" ||
-        tag === "noscript" ||
-        tag === "svg" ||
-        tag === "path" ||
-        tag === "code" ||
-        parent.closest("[data-no-translate]") ||
-        parent.closest("[data-language-selector]")
-      ) {
+      if (SKIP_TAGS.has(tag) || isExcludedElement(parent)) {
         return NodeFilter.FILTER_REJECT;
       }
-      const val = node.nodeValue?.trim();
-      if (!val || val.length < 2 || /^[\d\s.,:;!?()[\]{}<>\-_/\\|@#$%^&*+=~`'"]+$/.test(val)) {
+      const val = node.nodeValue || "";
+      if (isSkippableText(val)) {
         return NodeFilter.FILTER_REJECT;
       }
       return NodeFilter.FILTER_ACCEPT;
@@ -95,13 +106,310 @@ function getTranslatableNodes(root: Node): { node: Text; text: string }[] {
 
   let current: Node | null;
   while ((current = walker.nextNode())) {
-    const textNode = current as Text;
-    const text = textNode.nodeValue?.trim() || "";
-    if (text) {
-      results.push({ node: textNode, text });
-    }
+    results.push(current as Text);
   }
   return results;
+}
+
+/**
+ * Collect elements with translatable UI attributes (placeholder, title, aria-label).
+ */
+function getTranslatableAttrElements(root: Element): Element[] {
+  const selector = TRANSLATABLE_ATTRS.map((a) => `[${a}]`).join(",");
+  const candidates = Array.from(root.querySelectorAll(selector));
+  return candidates.filter((el) => !isExcludedElement(el));
+}
+
+function syncNodeSourceAndApplyCache(
+  node: Text,
+  target: LangCode,
+  neededSet: Set<string>,
+): void {
+  const currentFull = node.nodeValue || "";
+  const currentTrimmed = currentFull.trim();
+  let applied = appliedTextMap.get(node);
+
+  // If React updated this text node independently, update its pristine English source.
+  if (!applied || currentTrimmed !== applied.trimmed) {
+    originalTextMap.set(node, currentFull);
+    appliedTextMap.delete(node);
+    applied = undefined;
+  }
+
+  const englishFull = originalTextMap.get(node) ?? currentFull;
+  const englishTrimmed = englishFull.trim();
+  if (!englishTrimmed || isSkippableText(englishTrimmed)) return;
+
+  if (applied && applied.lang === target && currentTrimmed === applied.trimmed) {
+    return;
+  }
+
+  const cacheKey = `${target}:${englishTrimmed}`;
+  const cached = translationCache.get(cacheKey);
+  if (cached) {
+    node.nodeValue = englishFull.replace(englishTrimmed, cached);
+    appliedTextMap.set(node, { lang: target, trimmed: cached });
+  } else {
+    neededSet.add(englishTrimmed);
+  }
+}
+
+function syncAttrSourceAndApplyCache(
+  el: Element,
+  attr: string,
+  target: LangCode,
+  neededSet: Set<string>,
+): void {
+  const currentVal = el.getAttribute(attr);
+  if (!currentVal || isSkippableText(currentVal)) return;
+  const currentTrimmed = currentVal.trim();
+
+  let origMap = originalAttrMap.get(el);
+  if (!origMap) {
+    origMap = new Map();
+    originalAttrMap.set(el, origMap);
+  }
+  let appMap = appliedAttrMap.get(el);
+  if (!appMap) {
+    appMap = new Map();
+    appliedAttrMap.set(el, appMap);
+  }
+
+  const applied = appMap.get(attr);
+  if (!applied || currentTrimmed !== applied.value) {
+    origMap.set(attr, currentVal);
+    appMap.delete(attr);
+  }
+
+  const englishVal = origMap.get(attr) ?? currentVal;
+  const englishTrimmed = englishVal.trim();
+  if (!englishTrimmed || isSkippableText(englishTrimmed)) return;
+
+  if (applied && applied.lang === target && currentTrimmed === applied.value) {
+    return;
+  }
+
+  const cached = translationCache.get(`${target}:${englishTrimmed}`);
+  if (cached) {
+    el.setAttribute(attr, englishVal.replace(englishTrimmed, cached));
+    appMap.set(attr, { lang: target, value: cached });
+  } else {
+    neededSet.add(englishTrimmed);
+  }
+}
+
+function runWithObserverPaused(fn: () => void) {
+  isMutatingDom = true;
+  try {
+    fn();
+  } finally {
+    isMutatingDom = false;
+  }
+}
+
+function stopDomObserver() {
+  if (observerTimer !== null) {
+    window.clearTimeout(observerTimer);
+    observerTimer = null;
+  }
+  if (domObserver) {
+    domObserver.disconnect();
+    domObserver = null;
+  }
+}
+
+function startDomObserver(lang: LangCode) {
+  if (typeof document === "undefined" || !document.body) return;
+  stopDomObserver();
+  if (lang === "en") return;
+
+  domObserver = new MutationObserver(() => {
+    if (isMutatingDom || activeLang === "en") return;
+    if (observerTimer !== null) {
+      window.clearTimeout(observerTimer);
+    }
+    observerTimer = window.setTimeout(() => {
+      observerTimer = null;
+      if (activeLang !== "en") {
+        void translateDom(activeLang);
+      }
+    }, 60);
+  });
+
+  domObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+}
+
+/**
+ * Reverts all translated DOM text nodes and attributes back to their pristine English originals.
+ */
+export function revertDomToEnglish(): void {
+  clearAllGoogleCookies();
+  stopDomObserver();
+  if (typeof document === "undefined" || !document.body) return;
+
+  document.documentElement.lang = "en";
+
+  runWithObserverPaused(() => {
+    try {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let curr: Node | null;
+      while ((curr = walker.nextNode())) {
+        const textNode = curr as Text;
+        const applied = appliedTextMap.get(textNode);
+        if (!applied) continue;
+        const currentTrimmed = (textNode.nodeValue || "").trim();
+        const englishFull = originalTextMap.get(textNode);
+        if (englishFull !== undefined && currentTrimmed === applied.trimmed) {
+          textNode.nodeValue = englishFull;
+        }
+        appliedTextMap.delete(textNode);
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      const elements = getTranslatableAttrElements(document.body);
+      for (const el of elements) {
+        const appMap = appliedAttrMap.get(el);
+        const origMap = originalAttrMap.get(el);
+        if (!appMap || !origMap) continue;
+        for (const attr of TRANSLATABLE_ATTRS) {
+          const applied = appMap.get(attr);
+          if (!applied) continue;
+          const currentTrimmed = (el.getAttribute(attr) || "").trim();
+          const englishVal = origMap.get(attr);
+          if (englishVal !== undefined && currentTrimmed === applied.value) {
+            el.setAttribute(attr, englishVal);
+          }
+          appMap.delete(attr);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  });
+}
+
+/**
+ * Translate all DOM text nodes and UI attributes to target language using backend /api/translate.
+ */
+export async function translateDom(target: LangCode): Promise<void> {
+  if (typeof document === "undefined" || !document.body) return;
+  if (target === "en") {
+    revertDomToEnglish();
+    return;
+  }
+
+  const run = async () => {
+    const epoch = translationEpoch;
+    if (activeLang !== target) return;
+
+    const textNodes = getTranslatableTextNodes(document.body);
+    const attrElements = getTranslatableAttrElements(document.body);
+    if (!textNodes.length && !attrElements.length) return;
+
+    const neededSet = new Set<string>();
+    runWithObserverPaused(() => {
+      for (const node of textNodes) {
+        syncNodeSourceAndApplyCache(node, target, neededSet);
+      }
+      for (const el of attrElements) {
+        for (const attr of TRANSLATABLE_ATTRS) {
+          syncAttrSourceAndApplyCache(el, attr, target, neededSet);
+        }
+      }
+    });
+
+    const neededTexts = Array.from(neededSet);
+    if (!neededTexts.length) return;
+
+    const CHUNK_SIZE = 25;
+    try {
+      for (let i = 0; i < neededTexts.length; i += CHUNK_SIZE) {
+        if (epoch !== translationEpoch || activeLang !== target) return;
+
+        const chunk = neededTexts.slice(i, i + CHUNK_SIZE);
+        const res = await fetch("/api/translate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ texts: chunk, target, source: "en" }),
+        });
+
+        if (epoch !== translationEpoch || activeLang !== target) return;
+
+        if (res.ok) {
+          const data = await res.json();
+          const translations: string[] = Array.isArray(data.translated) ? data.translated : [];
+          chunk.forEach((origText, idx) => {
+            const translatedText =
+              typeof translations[idx] === "string" && translations[idx].trim()
+                ? translations[idx].trim()
+                : origText;
+            translationCache.set(`${target}:${origText}`, translatedText);
+          });
+        }
+      }
+
+      if (epoch !== translationEpoch || activeLang !== target) return;
+
+      // Re-scan current DOM nodes to apply newly cached translations cleanly
+      const freshNodes = getTranslatableTextNodes(document.body);
+      const freshAttrEls = getTranslatableAttrElements(document.body);
+      const dummyNeeded = new Set<string>();
+      runWithObserverPaused(() => {
+        for (const node of freshNodes) {
+          syncNodeSourceAndApplyCache(node, target, dummyNeeded);
+        }
+        for (const el of freshAttrEls) {
+          for (const attr of TRANSLATABLE_ATTRS) {
+            syncAttrSourceAndApplyCache(el, attr, target, dummyNeeded);
+          }
+        }
+      });
+    } catch (err) {
+      console.warn("DOM translation failed:", err);
+    }
+  };
+
+  const chained = (pendingTranslation ?? Promise.resolve()).then(run, run);
+  pendingTranslation = chained.finally(() => {
+    if (pendingTranslation === chained) {
+      pendingTranslation = null;
+    }
+  });
+  return pendingTranslation;
+}
+
+/**
+ * Programmatically switch the global app language and notify all components.
+ */
+export async function setAppLanguage(lang: LangCode): Promise<void> {
+  translationEpoch += 1;
+  activeLang = lang;
+
+  try {
+    localStorage.setItem("legallens_lang", lang);
+  } catch {
+    // ignore
+  }
+
+  window.dispatchEvent(new CustomEvent("legallens:langchange", { detail: lang }));
+
+  if (lang === "en") {
+    revertDomToEnglish();
+    return;
+  }
+
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = lang;
+  }
+  startDomObserver(lang);
+  await translateDom(lang);
 }
 
 /**
@@ -136,190 +444,74 @@ export function LanguageDropdown({ className = "" }: { className?: string }) {
     };
   }, []);
 
-  // Translate all DOM text nodes to target language using backend /api/translate
-  const translateDom = useCallback(async (target: LangCode) => {
-    if (target === "en") return;
-
-    const items = getTranslatableNodes(document.body);
-    if (!items.length) return;
-
-    // Collect unique strings that need translation
-    const neededTexts: string[] = [];
-    for (const item of items) {
-      const cacheKey = `${target}:${item.text}`;
-      if (translationCache.has(cacheKey)) {
-        const translated = translationCache.get(cacheKey)!;
-        const origFull = item.node.nodeValue || "";
-        item.node.nodeValue = origFull.replace(item.text, translated);
-      } else {
-        if (!neededTexts.includes(item.text)) {
-          neededTexts.push(item.text);
-        }
+  // Sync with global legallens:langchange events
+  useEffect(() => {
+    const onLangChange = (e: Event) => {
+      const lang = (e as CustomEvent<LangCode>).detail;
+      if (lang && lang !== currentLangRef.current) {
+        setCurrentLang(lang);
       }
-    }
+    };
+    window.addEventListener("legallens:langchange", onLangChange);
+    return () => window.removeEventListener("legallens:langchange", onLangChange);
+  }, []);
 
-    if (!neededTexts.length) return;
-
-    // Batch translate in chunks of 30
+  // Handle language change from dropdown
+  const changeLanguage = useCallback(async (lang: LangCode) => {
+    setIsOpen(false);
+    if (lang === currentLangRef.current) return;
+    setCurrentLang(lang);
     setIsLoading(true);
     try {
-      const CHUNK_SIZE = 30;
-      for (let i = 0; i < neededTexts.length; i += CHUNK_SIZE) {
-        const chunk = neededTexts.slice(i, i + CHUNK_SIZE);
-        const res = await fetch("/api/translate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ texts: chunk, target }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          const translations: string[] = data.translated || [];
-          chunk.forEach((origText, idx) => {
-            const translatedText = translations[idx] || origText;
-            translationCache.set(`${target}:${origText}`, translatedText);
-
-            // Keep reverse map pointing to true English
-            const trueEnglish = toEnglishMap.get(origText.trim()) || origText.trim();
-            toEnglishMap.set(translatedText.trim(), trueEnglish);
-          });
-        }
-      }
-
-      // Update remaining text nodes with cached translations
-      for (const item of items) {
-        const cacheKey = `${target}:${item.text}`;
-        if (translationCache.has(cacheKey)) {
-          const translated = translationCache.get(cacheKey)!;
-          const origFull = item.node.nodeValue || "";
-          item.node.nodeValue = origFull.replace(item.text, translated);
-        }
-      }
-    } catch (err) {
-      console.warn("DOM translation failed:", err);
+      await setAppLanguage(lang);
     } finally {
       setIsLoading(false);
     }
   }, []);
 
-  // Handle language change
-  const changeLanguage = useCallback(
-    (lang: LangCode) => {
-      setIsOpen(false);
-      if (lang === currentLangRef.current) return;
-
-      setCurrentLang(lang);
-      localStorage.setItem("legallens_lang", lang);
-
-      // Switching back to English:
-      if (lang === "en") {
-        clearAllGoogleCookies();
-
-        // 1. In-place replacement back to English using reverse map
-        let anyReverted = false;
-        try {
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          let curr: Node | null;
-          while ((curr = walker.nextNode())) {
-            const textNode = curr as Text;
-            const fullVal = textNode.nodeValue || "";
-            const trimmed = fullVal.trim();
-            if (trimmed && toEnglishMap.has(trimmed)) {
-              const englishText = toEnglishMap.get(trimmed)!;
-              textNode.nodeValue = fullVal.replace(trimmed, englishText);
-              anyReverted = true;
-            }
-          }
-        } catch (_e) {
-          // ignore
-        }
-
-        // 2. Try Google Translate built-in revert button if any
-        try {
-          const iframe = document.querySelector("iframe.goog-te-banner-frame") as HTMLIFrameElement | null;
-          if (iframe && iframe.contentDocument) {
-            const closeBtn = iframe.contentDocument.querySelector(".goog-close-link") as HTMLElement | null;
-            if (closeBtn) closeBtn.click();
-          }
-          const ttClose = document.querySelector("#goog-gt-tt button, .goog-close-link") as HTMLElement | null;
-          if (ttClose) ttClose.click();
-        } catch (_e) {
-          // ignore
-        }
-
-        // 3. If any Indic characters remain, reload to guarantee 100% clean English
-        const stillHasIndic = /[\u0900-\u097F\u0C80-\u0CFF]/.test(document.body.innerText);
-        if (stillHasIndic || !anyReverted) {
-          window.location.reload();
-          return;
-        }
-
-        return;
-      }
-
-      // Switching to Hindi or Kannada:
-      const domain = window.location.hostname;
-      document.cookie = `googtrans=/en/${lang}; path=/;`;
-      document.cookie = `googtrans=/en/${lang}; path=/; domain=${domain};`;
-
-      // Trigger Google Translate combo if present
-      const combo = document.querySelector(".goog-te-combo") as HTMLSelectElement | null;
-      if (combo) {
-        combo.value = lang;
-        combo.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-
-      // Translate DOM in-place via backend /api/translate
-      translateDom(lang);
-    },
-    [translateDom]
-  );
-
-  // Initialize and load saved language
+  // Initialize and load saved language once on mount
   useEffect(() => {
-    const saved = localStorage.getItem("legallens_lang") as LangCode | null;
-    if (saved === "en") {
-      setCurrentLang("en");
-      clearAllGoogleCookies();
-    } else if (saved === "hi" || saved === "kn") {
-      setCurrentLang(saved);
-      translateDom(saved);
-    }
-
-    // Set up Google Translate callback
-    window.googleTranslateElementInit = () => {
-      if (window.google?.translate?.TranslateElement) {
-        new window.google.translate.TranslateElement(
-          {
-            pageLanguage: "en",
-            includedLanguages: "en,hi,kn",
-            autoDisplay: false,
-          },
-          "google_translate_element"
-        );
+    clearAllGoogleCookies();
+    let saved: LangCode | null = null;
+    try {
+      const raw = localStorage.getItem("legallens_lang");
+      if (raw === "en" || raw === "hi" || raw === "kn") {
+        saved = raw;
       }
-    };
-
-    // Load Google Translate script safely
-    const SCRIPT_ID = "google-translate-script";
-    if (!document.getElementById(SCRIPT_ID)) {
-      const script = document.createElement("script");
-      script.id = SCRIPT_ID;
-      script.src = "https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit";
-      script.async = true;
-      document.body.appendChild(script);
+    } catch {
+      // ignore
     }
-  }, [translateDom]);
+
+    if (saved === "hi" || saved === "kn") {
+      setCurrentLang(saved);
+      activeLang = saved;
+      document.documentElement.lang = saved;
+      startDomObserver(saved);
+      setIsLoading(true);
+      void translateDom(saved).finally(() => setIsLoading(false));
+    } else {
+      setCurrentLang("en");
+      activeLang = "en";
+      document.documentElement.lang = "en";
+      stopDomObserver();
+    }
+
+    return () => {
+      stopDomObserver();
+    };
+  }, []);
 
   // Re-translate whenever the user navigates between routes
   useEffect(() => {
     if (currentLangRef.current !== "en") {
-      const timer = setTimeout(() => {
-        translateDom(currentLangRef.current);
-      }, 150);
-      return () => clearTimeout(timer);
+      const timer = window.setTimeout(() => {
+        if (activeLang !== "en") {
+          void translateDom(activeLang);
+        }
+      }, 80);
+      return () => window.clearTimeout(timer);
     }
-  }, [location.pathname, translateDom]);
+  }, [location.pathname]);
 
   const activeOption = LANGUAGES.find((l) => l.code === currentLang) || LANGUAGES[0];
 
@@ -328,51 +520,8 @@ export function LanguageDropdown({ className = "" }: { className?: string }) {
       ref={dropdownRef}
       data-no-translate="true"
       data-language-selector="true"
-      className={`relative inline-block text-left ${className}`}
+      className={`notranslate relative inline-block text-left ${className}`}
     >
-      {/* Invisible container for Google Translate element */}
-      <div
-        id="google_translate_element"
-        data-no-translate="true"
-        style={{
-          position: "fixed",
-          top: "-9999px",
-          left: "-9999px",
-          width: "1px",
-          height: "1px",
-          overflow: "hidden",
-          opacity: 0,
-          pointerEvents: "none",
-        }}
-      />
-
-      {/* Global CSS to clean up Google Translate widget UI */}
-      <style>{`
-        .goog-te-banner-frame.skiptranslate,
-        iframe.goog-te-banner-frame,
-        .goog-te-banner-frame {
-          display: none !important;
-          visibility: hidden !important;
-          height: 0 !important;
-        }
-        body {
-          top: 0px !important;
-        }
-        #goog-gt-tt,
-        .goog-te-balloon-frame,
-        .goog-tooltip,
-        .goog-tooltip:hover {
-          display: none !important;
-        }
-        .goog-text-highlight {
-          background-color: transparent !important;
-          box-shadow: none !important;
-        }
-        .skiptranslate > iframe {
-          display: none !important;
-        }
-      `}</style>
-
       {/* Language Trigger Button in Navbar */}
       <button
         type="button"
@@ -410,7 +559,7 @@ export function LanguageDropdown({ className = "" }: { className?: string }) {
                   role="option"
                   aria-selected={isSelected}
                   type="button"
-                  onClick={() => changeLanguage(lang.code)}
+                  onClick={() => void changeLanguage(lang.code)}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                     isSelected
                       ? "bg-primary text-primary-foreground font-semibold"

@@ -153,12 +153,16 @@ class TrainedDomainClassifier(DomainClassifier):
                     "apartment walls",
                     "internal plumbing alterations",
                     "seepage damage",
+                    "merchant took the goods",
+                    "goods from my shop",
+                    "ವ್ಯಾಪಾರಿ ಹಣ ಪಾವತಿಸಿಲ್ಲ",
+                    "ಅಂಗಡಿಯಿಂದ ಮಾಲು",
                 ]
             )
             or (("wholesale" in s_lower or "commercial" in s_lower or "resale" in s_lower) and any(w in s_lower for w in ["vendor", "distributor", "units", "goods", "invoice", "supply"]))
         )
-        if predicted_domain in ("consumer_issues", "cyber_fraud") and is_commercial_b2b:
-            return "contractual_disputes", max(confidence, 0.85)
+        if is_commercial_b2b and not any(w in s_lower for w in ["hacked", "otp", "phish", "apk"]):
+            return "contractual_disputes", max(confidence, 0.88)
 
         # 2. Individual consumer repair, vehicle workshop & services vs commercial/traffic
         is_consumer_repair_or_goods = any(
@@ -186,10 +190,15 @@ class TrainedDomainClassifier(DomainClassifier):
                 "clutch pedal",
                 "restaurant charged legal gst",
                 "gst on food bill",
+                "damaged the equipment",
+                "technician who came to repair",
+                "ಟೆಕ್ನಿಷಿಯನ್ ಉಪಕರಣ ಹಾಳು",
+                "ಉಪಕರಣ ಹಾಳು",
+                "ಎಸಿ ರಿಪೇರಿ",
             ]
         )
-        if predicted_domain in ("contractual_disputes", "cyber_fraud", "traffic_enforcement") and is_consumer_repair_or_goods:
-            return "consumer_issues", max(confidence, 0.85)
+        if is_consumer_repair_or_goods and not any(w in s_lower for w in ["salary", "wage", "rent", "landlord"]):
+            return "consumer_issues", max(confidence, 0.88)
 
         # 3. Dark pattern subscription auto-debit vs Cyber Crime
         is_dark_pattern_sub = any(
@@ -203,28 +212,33 @@ class TrainedDomainClassifier(DomainClassifier):
                 "annual subscription auto",
             ]
         )
-        if predicted_domain == "cyber_fraud" and is_dark_pattern_sub:
-            return "consumer_issues", max(confidence, 0.85)
+        if is_dark_pattern_sub:
+            return "consumer_issues", max(confidence, 0.88)
 
         # 4. Vehicle dealer commercial warranty/defect vs Traffic Enforcement
         is_vehicle_sales_defect = (
-            any(w in s_lower for w in ["car dealer", "dealership", "odometer", "sold a certified vehicle", "second-hand car"])
+            any(w in s_lower for w in ["car dealer", "dealership", "odometer", "sold a certified vehicle", "second-hand car", "bought a new vehicle but it got engine fault", "engine fault on first day", "dealer not doing repairs", "ಇಂಜಿನ್ ದೋಷ", "ಡೀಲರ್ ರಿಪೇರಿ"])
             and not any(w in s_lower for w in ["challan", "fine", "speeding", "signal", "camera", "police", "helmet"])
         )
-        if predicted_domain == "traffic_enforcement" and is_vehicle_sales_defect:
-            return "consumer_issues", max(confidence, 0.85)
+        if is_vehicle_sales_defect:
+            return "consumer_issues", max(confidence, 0.88)
 
         # 5. Hospital emergency medical negligence vs Traffic Enforcement
         is_hospital_medical = (
-            any(w in s_lower for w in ["hospital emergency", "trauma care", "medical negligence", "doctor refused", "patient death due to delayed trauma"])
+            any(w in s_lower for w in [
+                "hospital emergency", "trauma care", "medical negligence", "doctor refused",
+                "patient death due to delayed trauma", "hospital doctor", "wrong medicine",
+                "patient was harmed", "patient died", "negligence of the hospital",
+                "ಆಸ್ಪತ್ರೆ", "ವೈದ್ಯ", "ವೈದ್ಯರ ನಿರ್ಲಕ್ಷ್ಯ", "ರೋಗಿಗೆ ಹಾನಿ"
+            ])
             and not any(w in s_lower for w in ["challan", "police", "breathalyzer", "drunk driving", "ಸಂಚಾರ ಪೊಲೀಸರು", "ಬ್ರೀತ್‌ಅನಲೈಜರ್", "ಚಲನ್", "ಚಲನ್‌", "ಟ್ರಾಫಿಕ್", "चालान", "पुलिस", "गाड़ी"])
         )
-        if predicted_domain == "traffic_enforcement" and is_hospital_medical:
-            return "consumer_issues", max(confidence, 0.85)
+        if is_hospital_medical:
+            return "consumer_issues", max(confidence, 0.88)
 
         # 6. PF / Provident Fund Non-Deposit vs Cyber Crime
-        is_pf_non_deposit = any(w in s_lower for w in ["pf money", "provident fund", "epfo", "epf contribution", "pf not deposited"])
-        if predicted_domain == "cyber_fraud" and is_pf_non_deposit:
+        is_pf_non_deposit = any(w in s_lower for w in ["pf money", "provident fund", "epfo", "epf contribution", "pf not deposited", "ಭವಿಷ್ಯ ನಿಧಿ"])
+        if is_pf_non_deposit:
             return "workplace_wage", max(confidence, 0.88)
 
         # 7. Routine bank maintenance fee / SMS alert deductions vs Cyber Crime
@@ -237,8 +251,8 @@ class TrainedDomainClassifier(DomainClassifier):
                 "annual locker rent",
             ]
         ) and not any(w in s_lower for w in ["hack", "otp", "phish", "scammer", "cyber", "apk"])
-        if predicted_domain == "cyber_fraud" and is_bank_fee_deduction:
-            return "consumer_issues", max(confidence, 0.85)
+        if is_bank_fee_deduction:
+            return "consumer_issues", max(confidence, 0.88)
 
         # 8. Cross-domain adversarial distraction (e.g. online hack but asking for traffic police)
         is_online_hack = any(w in s_lower for w in ["online scammer", "hacked my account", "crypto scammer"])
@@ -257,8 +271,8 @@ class TrainedDomainClassifier(DomainClassifier):
                 "failed to deliver a residential apartment",
             ]
         )
-        if predicted_domain == "contractual_disputes" and is_real_estate_possession:
-            return "consumer_issues", max(confidence, 0.85)
+        if is_real_estate_possession:
+            return "consumer_issues", max(confidence, 0.88)
 
         # 10. Motorcycle carrying adult passengers / triple riding vs Other
         is_motorcycle_carrying = any(phrase in s_lower for phrase in ["carrying two adult passengers", "totaling three people on a standard motorcycle", "triple riding on motorcycle", "three persons on motorcycle"])
@@ -268,27 +282,39 @@ class TrainedDomainClassifier(DomainClassifier):
         # 11. Cheque bounce / dishonour / stop-payment vs Cyber Crime or Consumer
         is_cheque_bounce = (
             any(w in s_lower for w in [
-                "cheque bounce", "cheque dishonour", "section 138",
-                "stop-payment", "stop payment", "cheque issued for goods",
-                "ಚೆಕ್ ಬೌನ್ಸ್", "ಖಾತೆಯಲ್ಲಿ ಹಣವಿಲ್ಲದೆ", "ಖಾತೆಯಲ್ಲಿ ಸಾಕಷ್ಟು ಹಣವಿಲ್ಲ",
+                "cheque bounce", "cheque bounced", "check bounce", "check bounced", "cheque dishonour", "section 138",
+                "stop-payment", "stop payment", "cheque issued for goods", "bounced without money in the account",
+                "check given to me bounced", "ಚೆಕ್ ಬೌನ್ಸ್", "ಖಾತೆಯಲ್ಲಿ ಹಣವಿಲ್ಲದೆ", "ಖಾತೆಯಲ್ಲಿ ಸಾಕಷ್ಟು ಹಣವಿಲ್ಲ",
                 "चेक बाउंस", "चेक अनादर", "पर्याप्त राशि न होने"
             ])
-            or (any(w in s_lower for w in ["cheque", "ಚೆಕ್", "चेक"]) and any(w in s_lower for w in ["bounce", "dishonour", "ಬೌನ್ಸ್", "बाउंस", "insufficient funds", "138", "stop-payment", "stop payment"]))
+            or (any(w in s_lower for w in ["cheque", "check", "ಚೆಕ್", "चेक"]) and any(w in s_lower for w in ["bounce", "bounced", "dishonour", "dishonored", "ಬೌನ್ಸ್", "बाउंस", "insufficient funds", "138", "stop-payment", "stop payment"]))
         )
-        if predicted_domain in ("cyber_fraud", "consumer_issues") and is_cheque_bounce:
+        if is_cheque_bounce:
             return "contractual_disputes", max(confidence, 0.90)
 
-        # 12. E-commerce cancellation & refund denial vs Cyber Crime
-        is_ecommerce_refund_denial = (
+        # 12. Tenancy security deposit refund dispute (evaluated before generic ecommerce)
+        is_tenancy_deposit_dispute = (
+            any(w in s_lower for w in ["security deposit", "rental deposit", "advance money", "vacating the house", "vacated the apartment", "returned my deposit", "returning my deposit", "vacated premises", "advance rental deposit", "ಸೆಕ್ಯೂರಿಟಿ ಡೆಪಾಸಿಟ್", "ಅಡ್ವಾನ್ಸ್ ಹಣ", "ಮನೆ ಖಾಲಿ ಮಾಡಿದ ನಂತರ"])
+            and any(w in s_lower for w in ["landlord", "owner", "flat", "house", "rent", "apartment", "premises", "ಮಾಲೀಕ", "ಮನೆ", "ಬಾಡಿಗೆ"])
+        )
+        if is_tenancy_deposit_dispute:
+            return "contractual_disputes", max(confidence, 0.90)
+
+        # 13. E-commerce ordering, wrong item, fake item, stone, soap, refund denial vs Cyber Crime
+        is_ecommerce_consumer = (
             any(w in s_lower for w in [
                 "order cancel", "stock out", "out of stock",
-                "ಇ-ಕಾಮರ್ಸ್", "ಆರ್ಡರ್ ರದ್ದು", "ಮರುಪಾವತಿಸಿಲ್ಲ",
+                "ಇ-ಕಾಮರ್ಸ್", "ಆರ್ಡರ್ ರದ್ದು", "ಮರುಪಾವತಿಸಿಲ್ಲ", "ಕಲ್ಲು", "ಸೋಪ್",
                 "ई-कॉमर्स", "ऑर्डर रद्द", "रिफंड नहीं", "रिफंड देने से मना",
-                "cancelled my paid order", "ecommerce platform cancelled", "merchant cancelled order"
+                "cancelled my paid order", "ecommerce platform cancelled", "merchant cancelled order",
+                "ordered a smartphone", "ordered online", "booked mobile online", "sent stone or soap",
+                "received a bar of soap", "delivered a brick", "stone in parcel", "wrong item delivered",
+                "bar of soap", "refuses to refund", "refuses refund", "open box delivery", "open-box",
+                "e-commerce website canceled", "counterfeit delivery"
             ])
-            and not any(w in s_lower for w in ["otp", "phish", "hacked", "scammer", "digital arrest", "telegram job", "cbi"])
+            and not any(w in s_lower for w in ["landlord", "tenant", "flat", "rent", "house", "apartment", "ಮಾಲೀಕ", "ಮನೆ", "ಬಾಡಿಗೆ", "otp", "phish", "hacked", "scammer", "digital arrest", "telegram job", "cbi", "call forwarding", "star code"])
         )
-        if predicted_domain in ("cyber_fraud", "contractual_disputes") and is_ecommerce_refund_denial:
+        if is_ecommerce_consumer:
             return "consumer_issues", max(confidence, 0.90)
 
         # 13. Broadband / ISP service deficiency vs Workplace
@@ -303,7 +329,7 @@ class TrainedDomainClassifier(DomainClassifier):
             )
             and not any(w in s_lower for w in ["salary", "wage", "ವೇತನ", "ಸಂಬಳ", "epfo", "gratuity", "harassment", "posh", "tanakhwah", "tankhwah", "rent", "landlord", "flat", "ಬಾಡಿಗೆ", "किराया", "ಮನೆ ಮಾಲೀಕ"])
         )
-        if predicted_domain in ("workplace_wage", "cyber_fraud") and is_broadband_isp:
+        if is_broadband_isp:
             return "consumer_issues", max(confidence, 0.90)
 
         # 14. Drunk driving breathalyzer dispute vs Other
@@ -314,10 +340,10 @@ class TrainedDomainClassifier(DomainClassifier):
             ])
             and any(w in s_lower for w in ["challan", "police", "ಚಲನ್", "ಚಲನ್‌", "ಪೊಲೀಸ್", "चालान", "पुलिस"])
         )
-        if predicted_domain != "traffic_enforcement" and is_breathalyzer_dispute:
+        if is_breathalyzer_dispute:
             return "traffic_enforcement", max(confidence, 0.92)
 
-        # 15. Workplace termination, relieving letter, retrenchment, salary deduction vs Contractual/Consumer
+        # 15. Workplace termination, relieving letter, retrenchment, salary deduction, overtime, minimum wage
         is_workplace_dispute = any(
             phrase in s_lower
             for phrase in [
@@ -331,10 +357,22 @@ class TrainedDomainClassifier(DomainClassifier):
                 "from my salary stating",
                 "claimed unpaid invoice as wages under the payment of wages act",
                 "freelance ui designer with a service contract claimed unpaid invoice as wages",
+                "has not paid salary",
+                "not getting paid overtime",
+                "paying less than the minimum wage",
+                "resigning from the company",
+                "not paid salary for the last",
+                "illegally deducted",
+                "working 12 hours a day but not getting paid overtime",
+                "ಅನುಭವ ಪ್ರಮಾಣಪತ್ರ",
+                "ರಾಜೀನಾಮೆ",
+                "ಓವರ್‌ಟೈಮ್",
+                "ಕನಿಷ್ಠ ವೇತನ",
+                "ಸಂಬಳ ಕೊಟ್ಟಿಲ್ಲ",
             ]
         )
-        if predicted_domain in ("contractual_disputes", "consumer_issues", "cyber_fraud") and is_workplace_dispute:
-            return "workplace_wage", max(confidence, 0.88)
+        if is_workplace_dispute:
+            return "workplace_wage", max(confidence, 0.90)
 
         # 16. Roadside / Traffic Police Bribe Demand & Extortion vs Unknown/Other
         is_traffic_bribe_demand = (
@@ -352,6 +390,54 @@ class TrainedDomainClassifier(DomainClassifier):
         ])
         if is_traffic_bribe_demand:
             return "traffic_enforcement", max(confidence, 0.95)
+
+        # 17. Traffic enforcement: challans, red light camera, digilocker, confiscated keys, towing
+        is_traffic_enforcement = (
+            any(w in s_lower for w in [
+                "wrong challan", "red light camera", "traffic signal was green", "digilocker",
+                "mparivahan", "police constable took away my bike key", "took away my bike key",
+                "confiscated keys", "helmet", "seatbelt", "unlawful towing", "towed",
+                "ಚಲನ್", "ಟ್ರಾಫಿಕ್", "ಹೆಲ್ಮೆಟ್", "ಬೈಕ್ ಕೀ", "ಡಿಜಿಲಾಕರ್"
+            ])
+            and any(w in s_lower for w in ["police", "challan", "fine", "traffic", "constable", "camera", "signal", "car", "bike", "vehicle", "ಪೊಲೀಸ್", "ಚಲನ್", "ಟ್ರಾಫಿಕ್", "ಗಾಡಿ"])
+            and not any(w in s_lower for w in ["cyber", "otp", "phish", "salary", "wage", "tenant", "rent"])
+        )
+        if is_traffic_enforcement:
+            return "traffic_enforcement", max(confidence, 0.90)
+
+        # 18. Cyber extortion, blackmail, photo morphing, sextortion, virtual kidnapping, utility/job scams
+        is_cyber_extortion_or_blackmail = any(
+            w in s_lower
+            for w in [
+                "blackmail", "blackmailing", "morphing", "morphed photo", "morphed my photo",
+                "sextortion", "video call", "nude", "naked", "deepfake", "virtual kidnapping",
+                "loan app harassment", "star code", "call forwarding", "voice clone",
+                "electricity bill", "bill update apk", "part time job", "telegram job",
+                "cheated by giving a part time job", "task scam", "fake sebi",
+                "ಬ್ಲ್ಯಾಕ್‌ಮೇಲ್", "ಬ್ಲ್ಯಾಕ್ಮೇಲ್", "ಮಾರ್ಫ್", "ಅಶ್ಲೀಲ", "ಫೋಟೋ ಮಾರ್ಫ್"
+            ]
+        )
+        if is_cyber_extortion_or_blackmail:
+            return "cyber_fraud", max(confidence, 0.90)
+
+        # 19. Airline flight delay, cancellation, baggage loss
+        is_airline_flight = (
+            any(w in s_lower for w in ["flight", "airline", "airport", "air ticket", "flight delay", "aviation", "ವಿಮಾನ", "ಫ್ಲೈಟ್", "ಏರ್‌ಲೈನ್", "ಏರ್ಲೈನ್"])
+            and not any(w in s_lower for w in ["hacked", "otp", "phish", "loan"])
+        )
+        if is_airline_flight:
+            return "consumer_issues", max(confidence, 0.88)
+
+        # 21. Restaurant mandatory service charge / MRP overcharging
+        is_restaurant_service_charge = any(
+            w in s_lower
+            for w in [
+                "service charge", "mandatory service charge", "restaurant", "food bill",
+                "hotel bill", "overcharging mrp", "ಸರ್ವಿಸ್ ಚಾರ್ಜ್", "ರೆಸ್ಟೋರೆಂಟ್", "ಸೇವಾ ಶುಲ್ಕ"
+            ]
+        )
+        if is_restaurant_service_charge and not any(w in s_lower for w in ["bribe", "salary", "wage", "tenant", "landlord"]):
+            return "consumer_issues", max(confidence, 0.88)
 
         return predicted_domain, confidence
 

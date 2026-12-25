@@ -18,6 +18,7 @@ import { useAnalyze } from "@/hooks/useAnalyze";
 import { AnalysisStages } from "@/features/analyze/AnalysisStages";
 import { ResultView } from "@/features/analyze/ResultView";
 import { AnalyzeErrorCard } from "@/features/analyze/AnalyzeError";
+import { setAppLanguage } from "@/components/Translation";
 
 export function LandingPage() {
   const analyze = useAnalyze();
@@ -244,9 +245,10 @@ export function LandingPage() {
           <div className="bg-card/70 backdrop-blur-sm rounded-2xl border-2 border-border p-4 sm:p-6 shadow-sm">
             <ScenarioInput
               initialValue={submittedScenario}
-              onSubmit={(scenario, lang) => {
+              onSubmit={(scenario, inputLanguage) => {
                 setSubmittedScenario(scenario);
-                analyze.mutate({ scenario, language: lang });
+                void setAppLanguage("en");
+                analyze.mutate({ scenario, inputLanguage });
               }}
               loading={isPending}
             />

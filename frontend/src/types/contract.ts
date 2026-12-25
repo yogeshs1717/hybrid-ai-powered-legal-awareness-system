@@ -47,6 +47,18 @@ export interface OfficialSource {
   url: string | null;
 }
 
+export interface DriverAnswerSummary {
+  short_direct_answer: string;
+  what_to_do: string[];
+  exact_law_sections: {
+    act: string;
+    section: string;
+    title: string;
+    official_url: string | null;
+  }[];
+  your_rights: string[];
+}
+
 export interface LegalProvision {
   act_id: string;
   act: string;
@@ -56,6 +68,9 @@ export interface LegalProvision {
   /** Layer B — curated, human-authored issue→provision rationale (Section 6.7). */
   provision_relevance_rationale: string;
   official_source: OfficialSource;
+  applicable_legal_elements?: string[];
+  applicability_conditions?: string[];
+  exceptions?: string[];
 }
 
 export type PortalPriority = "immediate" | "primary" | "secondary";
@@ -71,6 +86,10 @@ export interface Portal {
 export interface AnalyzeResponse {
   success: true;
   request_id: string;
+  original_query?: string;
+  normalized_query_en?: string;
+  answer_en?: DriverAnswerSummary;
+  detected_language?: string;
   analysis: Analysis;
   legal_provisions: LegalProvision[];
   legal_information_status: LegalInformationStatus;
@@ -82,6 +101,7 @@ export interface AnalyzeResponse {
   is_valid_scenario?: boolean;
   fallback_message?: string | null;
   disclaimer: string;
+  language?: string;
 }
 
 /** Error body shape used by the gateway for 400 / 429 / 503 responses. */

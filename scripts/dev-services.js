@@ -26,10 +26,16 @@ const colors = {
 };
 
 function findPython(serviceDir, candidateDirs = ['venv', '.venv']) {
+  const { execFileSync } = require('child_process');
   for (const venv of candidateDirs) {
     const py = path.join(serviceDir, venv, 'bin', 'python');
     if (fs.existsSync(py)) {
-      return py;
+      try {
+        execFileSync(py, ['-c', 'import sys'], { stdio: 'ignore' });
+        return py;
+      } catch {
+        // venv python binary is invalid or broken, try next
+      }
     }
   }
   return 'python3';
@@ -87,6 +93,9 @@ const services = [
           '127.0.0.1',
           '--port',
           '8001',
+          '--reload',
+          '--reload-dir',
+          path.join(speechDir, 'app'),
         ],
       };
     },

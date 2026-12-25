@@ -18,7 +18,7 @@ function validateAnalyzeInput(req, res, next) {
     });
   }
 
-  const trimmed = scenario.trim();
+  const trimmed = scenario.normalize("NFC").trim();
   if (trimmed.length < config.scenarioMinLength) {
     return res.status(400).json({
       success: false,

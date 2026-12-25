@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "legallens",
+  "main": "worker/index.ts",
+  "compatibility_date": "2024-09-23",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "assets": {
+    "directory": "./frontend/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "ai": {
+    "binding": "AI"
+  },
+  "vars": {
+    "ENVIRONMENT": "production",
+    "APP_URL": "https://legallens.shreeharsha.online",
+    "SITE_NAME": "LegalLens",
+    "PORTFOLIO_URL": "https://shreeharsha.online"
+  },
+  "routes": [
+    {
+      "pattern": "legallens.shreeharsha.online",
+      "custom_domain": true
+    }
+  ]
+}

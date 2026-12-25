@@ -19,10 +19,11 @@ from typing import Optional
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app import config
 from app.schemas import ErrorDetail, HealthResponse, TranscribeResponse
-from app.transcriber import SpeechTranscriber
+from app.transcriber import ScriptValidationError, SpeechTranscriber
 
 # Logging setup (Privacy: operational metadata only, never audio/transcript data)
 logging.basicConfig(
@@ -110,8 +111,9 @@ async def health():
     "/transcribe",
     response_model=TranscribeResponse,
     responses={
-        400: {"model": ErrorDetail, "description": "Invalid, corrupted, or unsupported audio"},
+        400: {"model": ErrorDetail, "description": "Invalid language, corrupted, or unsupported audio"},
         413: {"model": ErrorDetail, "description": "Upload exceeds size limit"},
+        422: {"model": ErrorDetail, "description": "Transcription script validation failed; please retry"},
         503: {"model": ErrorDetail, "description": "Speech model unavailable"},
     },
     summary="Transcribe uploaded audio file",
@@ -120,13 +122,23 @@ async def transcribe_audio(
     file: UploadFile = File(..., description="Audio file recorded by user"),
     language: Optional[str] = Form(
         None,
-        description="Optional language code ('en', 'hi', 'kn') or None for auto-detection",
+        description="Required spoken language code ('en', 'hi', or 'kn')",
     ),
 ):
-    """Transcribes an uploaded audio file and detects the spoken language.
+    """Transcribes an uploaded audio file in the strictly selected language ('en', 'hi', 'kn').
 
-    Preserves original language and wording. Does not translate.
+    Preserves original language and wording. Rejects auto-detection and non-supported codes.
     """
+    selected_lang = (language or "").strip().lower()
+    if selected_lang not in config.SUPPORTED_LANGUAGES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Unsupported or missing language '{language}'. "
+                "Please select one of: 'en' (English), 'hi' (Hindi), or 'kn' (Kannada)."
+            ),
+        )
+
     if not transcriber.is_loaded:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -191,11 +203,23 @@ async def transcribe_audio(
                 detail="Empty audio file received. Please record your complaint before submitting.",
             )
 
-        # Transcribe audio file
+        # Transcribe audio file in a worker thread so the event loop stays responsive
         try:
-            transcript, detected_lang, lang_prob, duration = transcriber.transcribe(
+            transcript, detected_lang, lang_prob, duration = await run_in_threadpool(
+                transcriber.transcribe,
                 audio_path=temp_file_path,
-                language=language if language and language != "auto" else None,
+                language=selected_lang,
+            )
+        except ScriptValidationError as exc:
+            logger.warning("Script safety guard rejected output for lang=%s: %s", selected_lang, exc)
+            raise HTTPException(
+                status_code=422,
+                detail=str(exc),
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
             )
         except Exception as exc:
             # Check for audio decoding / corruption issues
@@ -227,11 +251,15 @@ async def transcribe_audio(
             total_bytes,
         )
 
-        return TranscribeResponse(
+        payload = TranscribeResponse(
             transcript=transcript,
             language=detected_lang,
             language_probability=round(lang_prob, 4),
             duration=round(duration, 2),
+        )
+        return JSONResponse(
+            content=payload.model_dump(),
+            media_type="application/json; charset=utf-8",
         )
 
     finally:

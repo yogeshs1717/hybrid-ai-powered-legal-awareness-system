@@ -11,6 +11,8 @@ import logging
 import os
 import re
 import subprocess
+import threading
+import unicodedata
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -157,6 +159,20 @@ DEV_TO_KN_MAP = {
     "\u095C": "\u0CA1",  # DDDHA -> DDA
     "\u095D": "\u0CA2",  # RHA -> DDHA
     "\u095E": "\u0CAB",  # FA -> PHA
+    # Candra vowels & extended Devanagari letters mapped to closest Kannada equivalents
+    "\u090D": "\u0C8E",  # Candra E -> E
+    "\u0911": "\u0C92",  # Candra O -> O
+    "\u0929": "\u0CA8",  # NNNA -> NA
+    "\u0931": "\u0CB0",  # RRA -> RA
+    "\u0934": "\u0CB3",  # LLLA -> LLA
+    "\u0945": "\u0CC6",  # Candra E sign -> E sign
+    "\u0949": "\u0CCA",  # Candra O sign -> O sign
+    "\u095F": "\u0CAF",  # YYA -> YA
+    "\u0972": "\u0C85",  # Candra A -> A
+    "\u097B": "\u0C97",  # GGA -> GA
+    "\u097C": "\u0C9C",  # JJA -> JA
+    "\u097E": "\u0CA1",  # DDDA -> DDA
+    "\u097F": "\u0CAC",  # BBA -> BA
     # Digits
     "\u0966": "\u0CE6",  # 0
     "\u0967": "\u0CE7",  # 1
@@ -171,6 +187,7 @@ DEV_TO_KN_MAP = {
     # Punctuation
     "\u0964": ".",       # Danda
     "\u0965": ".",       # Double danda
+    "\u0970": ".",       # Abbreviation sign
 }
 
 
@@ -182,23 +199,74 @@ def devanagari_to_kannada(text: str) -> str:
         if ch in DEV_TO_KN_MAP:
             res.append(DEV_TO_KN_MAP[ch])
         elif 0x0900 <= ord(ch) <= 0x097F:
-            kn_cp = ord(ch) + 0x0380
-            res.append(chr(kn_cp))
+            if 0x0951 <= ord(ch) <= 0x0954:
+                continue  # skip Vedic stress marks
+            kn_ch = chr(ord(ch) + 0x0380)
+            if unicodedata.category(kn_ch) != "Cn":
+                res.append(kn_ch)
         else:
             res.append(ch)
     return "".join(res)
 
 
+def _collapse_consecutive_substrings(word: str, max_unit_len: int = 6, min_repeats: int = 3) -> str:
+    """Collapse consecutive repeated character/syllable loops in O(N) time."""
+    n = len(word)
+    if n < 4:
+        return word
+    out: list[str] = []
+    i = 0
+    while i < n:
+        collapsed = False
+        upper = min(max_unit_len, (n - i) // min_repeats)
+        for k in range(1, upper + 1):
+            unit = word[i : i + k]
+            if unit.isdigit():
+                continue
+            count = 1
+            while i + (count + 1) * k <= n and word[i + count * k : i + (count + 1) * k] == unit:
+                count += 1
+            if count >= min_repeats:
+                out.append(unit)
+                i += count * k
+                collapsed = True
+                break
+        if not collapsed:
+            out.append(word[i])
+            i += 1
+    return "".join(out)
+
+
 def clean_repetitions(text: str) -> str:
-    """Removes pathological repeating loops from Whisper hallucinations."""
+    """Removes pathological repeating loops from Whisper hallucinations in O(N) time."""
     if not text:
         return text
-    # Clean excessive repeating single characters (e.g. 'ಸಾರಿಲಿಲಿಲಿಲಿಲಿಲಿ')
-    cleaned = re.sub(r"([^\s])\1{3,}", r"\1", text)
-    # Clean repeating phrases
-    for n in range(6, 1, -1):
-        cleaned = re.sub(rf"((?:\S+\s*){{{n}}})\1{{2,}}", r"\1", cleaned)
-    return cleaned.strip()
+
+    # 1. Collapse repeated character/syllable loops within each whitespace-separated token
+    tokens = [_collapse_consecutive_substrings(tok) for tok in text.split()]
+
+    # 2. Collapse repeating multi-word phrase loops (3+ repeats of 1..6 tokens)
+    for n in range(6, 0, -1):
+        i = 0
+        deduped: list[str] = []
+        while i < len(tokens):
+            if i + 3 * n <= len(tokens):
+                phrase = tokens[i : i + n]
+                repeats = 1
+                while (
+                    i + (repeats + 1) * n <= len(tokens)
+                    and tokens[i + repeats * n : i + (repeats + 1) * n] == phrase
+                ):
+                    repeats += 1
+                if repeats >= 3:
+                    deduped.extend(phrase)
+                    i += repeats * n
+                    continue
+            deduped.append(tokens[i])
+            i += 1
+        tokens = deduped
+
+    return " ".join(tokens).strip()
 
 
 def normalize_acronyms(text: str, lang: str) -> str:
@@ -208,17 +276,81 @@ def normalize_acronyms(text: str, lang: str) -> str:
 
     if lang == "kn":
         # Kannada acronyms
-        text = re.sub(r"(?<![^\s])(ಒ\s*ಟಿ\s*ಪಿ|ಒಟಿಪಿ|ಒಟೀಪೀ|ಓಟಿಪಿ)(?![^\s.,!?])", "ಒಟಿಪಿ (OTP)", text)
+        text = re.sub(r"(?<![^\s])(ಒ\s*ಟಿ\s*ಪಿ|ಒಟಿಪಿ|ಒಟೀಪೀ|ಓಟಿಪಿ|ಓಟಿಪೀ|ಉತಿಪೀ|ಅಟಿಪೀ|ಉಟಿಪಿ)(?![^\s.,!?])", "ಒಟಿಪಿ (OTP)", text)
         text = re.sub(r"(?<![^\s])(ಎಫ್\s*ಐ\s*ಆರ್|ಎಫ್ಐಆರ್)(?![^\s.,!?])", "ಎಫ್ಐಆರ್ (FIR)", text)
         text = re.sub(r"(?<![^\s])(ಎ\s*ಟಿ\s*ಎಂ|ಎಟಿಎಂ)(?![^\s.,!?])", "ಎಟಿಎಂ (ATM)", text)
+        text = re.sub(r"(?<![^\s])(ಯು\s*ಪಿ\s*ಐ|ಯುಪಿಐ)(?![^\s.,!?])", "ಯುಪಿಐ (UPI)", text)
+        text = re.sub(r"(?<![^\s])(ಕೆ\s*ವೈ\s*ಸಿ|ಕೆವೈಸಿ)(?![^\s.,!?])", "ಕೆವೈಸಿ (KYC)", text)
+        text = re.sub(r"(?<![^\s])(ಎಸ್\s*ಎಂ\s*ಎಸ್|ಎಸ್ಎಂಎಸ್)(?![^\s.,!?])", "ಎಸ್ಎಂಎಸ್ (SMS)", text)
+        text = re.sub(r"(?<![^\s])(ಪಿ\s*ನ್|ಪಿನ್)(?![^\s.,!?])", "ಪಿನ್ (PIN)", text)
     elif lang == "hi":
         # Hindi acronyms
-        text = re.sub(r"(?<![^\s])(ओ\s*टी\s*पी|ओटीपी|उटीपी)(?![^\s.,!?])", "ओटीपी (OTP)", text)
+        text = re.sub(r"(?<![^\s])(ओ\s*टी\s*पी|ओटीपी|उटीपी|अटीपी)(?![^\s.,!?])", "ओटीपी (OTP)", text)
         text = re.sub(r"(?<![^\s])(एफ\s*आई\s*आर|एफआईआर|एफ़आईआर)(?![^\s.,!?])", "एफआईआर (FIR)", text)
         text = re.sub(r"(?<![^\s])(ए\s*टी\s*एम|एटीएम)(?![^\s.,!?])", "एटीएम (ATM)", text)
+        text = re.sub(r"(?<![^\s])(यू\s*पी\s*आई|यूपीआई)(?![^\s.,!?])", "यूपीआई (UPI)", text)
+        text = re.sub(r"(?<![^\s])(के\s*वा\s*ई\s*सी|केवाईसी)(?![^\s.,!?])", "केवाईसी (KYC)", text)
+        text = re.sub(r"(?<![^\s])(एस\s*एम\s*एस|एसएमएस)(?![^\s.,!?])", "एसएमएस (SMS)", text)
+        text = re.sub(r"(?<![^\s])(पि\s*न|पिन)(?![^\s.,!?])", "पिन (PIN)", text)
 
     return text
 
+
+
+SUPPORTED_LANGUAGES = frozenset({"en", "hi", "kn"})
+ARABIC_URDU_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+KANNADA_CHAR_RE = re.compile(r"[\u0C80-\u0CFF]")
+DEVANAGARI_CHAR_RE = re.compile(r"[\u0900-\u097F]")
+LATIN_LETTER_RE = re.compile(r"[a-zA-Z]")
+ALLOWED_KANNADA_LATIN_ACRONYMS = frozenset({"OTP", "FIR", "ATM", "UPI", "KYC", "SMS", "PIN", "RC", "DL", "PUC", "MVA"})
+
+
+class ScriptValidationError(RuntimeError):
+    """Raised when Whisper produces unexpected/corrupted script for the selected language."""
+
+
+def validate_transcript_script(transcript: str, selected_lang: str) -> Optional[str]:
+    """Validate that transcript matches the expected Unicode script for selected_lang.
+
+    Returns None if valid, or a user-friendly error message if invalid.
+    """
+    if not transcript or not transcript.strip():
+        return None
+
+    # Never allow Arabic/Urdu script hallucinations in Hindi or Kannada (or English)
+    if ARABIC_URDU_RE.search(transcript):
+        if selected_lang == "hi":
+            return (
+                "Speech recognition produced unexpected Arabic/Urdu script instead of Devanagari Hindi. "
+                "Please speak clearly in Hindi and try again."
+            )
+        return (
+            f"Speech recognition produced unexpected Arabic/Urdu script for '{selected_lang}'. "
+            "Please speak clearly and try again."
+        )
+
+    if selected_lang == "kn":
+        kn_count = len(KANNADA_CHAR_RE.findall(transcript))
+        # Strip known short uppercase acronyms (OTP, UPI, etc.) when measuring non-Kannada letters
+        cleaned_for_latin = transcript
+        for acr in ALLOWED_KANNADA_LATIN_ACRONYMS:
+            cleaned_for_latin = re.sub(rf"\b{acr}\b", "", cleaned_for_latin)
+        latin_count = len(LATIN_LETTER_RE.findall(cleaned_for_latin))
+        other_non_kn = len(re.findall(r"[^\u0C80-\u0CFF0-9\s.,!?()\"'/-]", cleaned_for_latin))
+
+        if kn_count == 0 and (latin_count > 0 or other_non_kn > 0):
+            return (
+                "Could not capture clear Kannada script from your recording. "
+                "Please speak clearly in Kannada and try again."
+            )
+        total_alpha = kn_count + latin_count + other_non_kn
+        if total_alpha > 0 and (kn_count / total_alpha) < 0.60:
+            return (
+                "Kannada transcription contained mostly non-Kannada characters. "
+                "Please speak clearly in Kannada and try again."
+            )
+
+    return None
 
 
 class SpeechTranscriber:
@@ -226,14 +358,19 @@ class SpeechTranscriber:
 
     def __init__(
         self,
-        model_size: str = "small",
+        model_size: str = "large-v3-turbo",
         device: str = "cpu",
         compute_type: str = "int8",
     ):
+        if model_size.strip().lower().endswith(".en"):
+            raise ValueError(
+                f"English-only Whisper model '{model_size}' cannot process Hindi or Kannada."
+            )
         self.model_size = model_size
         self.device = device
         self.compute_type = compute_type
         self._model = None
+        self._transcribe_lock = threading.Lock()
 
     @property
     def is_loaded(self) -> bool:
@@ -260,70 +397,113 @@ class SpeechTranscriber:
         )
         logger.info("faster-whisper model '%s' successfully loaded into memory.", self.model_size)
 
-    def transcribe(
+    def _run_whisper(
         self,
         audio_path: str,
-        language: Optional[str] = None,
-    ) -> Tuple[str, str, float, float]:
-        """Transcribes the given audio file using faster-whisper.
-
-        Args:
-            audio_path: Path to the audio file on disk.
-            language: Optional explicit language code (e.g. 'en', 'hi', 'kn').
-                      If None or empty, auto-detects language.
-
-        Returns:
-            Tuple of:
-            - transcript: Transcribed text string
-            - language: Detected/used language code
-            - language_probability: Confidence score (0.0 to 1.0)
-            - duration: Audio duration in seconds
-
-        Raises:
-            RuntimeError: If model is not loaded.
-            Exception: If audio decoding or transcription fails.
-        """
-        if not self.is_loaded or self._model is None:
-            raise RuntimeError("Whisper model is not loaded in memory.")
-
-        norm_lang = language.strip().lower() if language and language != "auto" else None
-
-        # Priming prompt: do NOT pass Kannada script prompt to Whisper because it poisons the decoder
-        # Whisper decodes Kannada acoustically into phonetic Devanagari, which is then mapped to Kannada script
-        initial_prompt = None
-        if norm_lang == "hi":
-            initial_prompt = "हिन्दी भाषा. बैंक, खाता, पैसे, धोखाधड़ी, शिकायत, ओटीपी, उपभोक्ता, वेतन, पुलिस."
-        elif norm_lang == "en":
-            initial_prompt = "Legal awareness complaint. Bank, fraud, scam, consumer, police, salary, agreement."
-
-        # Configure anti-hallucination and transcription parameters
-        # Convert audio to clean 16kHz mono WAV if possible for maximum format compatibility
-        effective_path, is_temp = convert_to_wav_16k(audio_path)
-
-        try:
-            # vad_filter with min_silence_duration_ms=1000 and speech_pad_ms=400 ensures
-            # non-speech / silence does not cause hallucination loops while preserving speech boundaries.
+        selected_lang: str,
+        beam_size: int = 5,
+        initial_prompt: Optional[str] = None,
+    ) -> Tuple[str, float, float]:
+        """Execute faster-whisper with strictly forced language and deterministic decoding."""
+        with self._transcribe_lock:
             segments_gen, info = self._model.transcribe(
-                effective_path,
-                language=norm_lang,
+                audio_path,
+                language=selected_lang,
                 task="transcribe",
-                beam_size=5,
+                beam_size=beam_size,
                 temperature=0.0,
                 vad_filter=True,
-                vad_parameters=dict(min_silence_duration_ms=1000, speech_pad_ms=400),
+                vad_parameters=dict(
+                    threshold=0.35,
+                    min_speech_duration_ms=120,
+                    min_silence_duration_ms=500,
+                    speech_pad_ms=300,
+                ),
                 condition_on_previous_text=False,
                 repetition_penalty=1.05,
                 initial_prompt=initial_prompt,
             )
+            segment_texts = [seg.text.strip() for seg in segments_gen if seg.text and seg.text.strip()]
 
-            # Iterate segments to materialize transcript
-            segment_texts = []
-            for segment in segments_gen:
-                text = segment.text.strip()
-                if text:
-                    segment_texts.append(text)
+        raw_transcript = " ".join(segment_texts).strip()
+        language_probability = float(info.language_probability) if info.language_probability is not None else 1.0
+        duration = float(info.duration) if info.duration is not None else 0.0
+        return raw_transcript, language_probability, duration
 
-            raw_transcript = " ".join(segment_texts).strip()
+    def _postprocess_transcript(self, raw_transcript: str, selected_lang: str) -> str:
+        transcript = clean_repetitions(raw_transcript)
+        if selected_lang == "kn":
+            if DEVANAGARI_CHAR_RE.search(transcript):
+                transcript = devanagari_to_kannada(transcript)
+            transcript = normalize_acronyms(transcript, "kn")
+        elif selected_lang == "hi":
+            transcript = normalize_acronyms(transcript, "hi")
+        return unicodedata.normalize("NFC", transcript).strip()
+
+    def transcribe(
+        self,
+        audio_path: str,
+        language: str,
+    ) -> Tuple[str, str, float, float]:
+        """Transcribes the given audio file using faster-whisper in the strictly forced language.
+
+        Args:
+            audio_path: Path to the audio file on disk.
+            language: Required language code ('en', 'hi', or 'kn'). Never None/auto.
+
+        Returns:
+            Tuple of (transcript, language, language_probability, duration)
+        """
+        if not self.is_loaded or self._model is None:
+            raise RuntimeError("Whisper model is not loaded in memory.")
+
+        selected_lang = (language or "").strip().lower()
+        if selected_lang not in SUPPORTED_LANGUAGES:
+            raise ValueError(
+                f"Invalid language '{language}'. Supported languages are strictly: en, hi, kn."
+            )
+
+        # Priming prompt keeps Indic outputs in native script without auto-translation
+        initial_prompt = None
+        if selected_lang == "en":
+            initial_prompt = "Legal awareness complaint under Indian Motor Vehicles Act."
+        elif selected_lang == "hi":
+            initial_prompt = "भारतीय मोटर वाहन अधिनियम कानूनी शिकायत।"
+        elif selected_lang == "kn":
+            initial_prompt = "ಭಾರತೀಯ ಮೋಟಾರು ವಾಹನ ಕಾಯ್ದೆ ಕಾನೂನು ದೂರು."
+
+        effective_path, is_temp = convert_to_wav_16k(audio_path)
+
+        try:
+            raw_transcript, language_probability, duration = self._run_whisper(
+                effective_path,
+                selected_lang=selected_lang,
+                beam_size=5,
+                initial_prompt=initial_prompt,
+            )
+            transcript = self._postprocess_transcript(raw_transcript, selected_lang)
+            script_err = validate_transcript_script(transcript, selected_lang)
+
+            # Retry once with higher beam search and no prompt if Whisper hallucinated wrong script
+            if script_err is not None:
+                logger.warning(
+                    "Retrying Whisper transcription for lang=%s due to script guard: %s",
+                    selected_lang,
+                    script_err,
+                )
+                retry_raw, retry_prob, retry_dur = self._run_whisper(
+                    effective_path,
+                    selected_lang=selected_lang,
+                    beam_size=8,
+                    initial_prompt=None,
+                )
+                retry_transcript = self._postprocess_transcript(retry_raw, selected_lang)
+                retry_err = validate_transcript_script(retry_transcript, selected_lang)
+                if retry_err is not None:
+                    raise ScriptValidationError(retry_err)
+                transcript = retry_transcript
+                language_probability = retry_prob
+                duration = retry_dur
         finally:
             if is_temp and os.path.exists(effective_path):
                 try:
@@ -331,19 +511,4 @@ class SpeechTranscriber:
                 except OSError:
                     pass
 
-        # Clean repeating token loops
-        transcript = clean_repetitions(raw_transcript)
-
-        detected_language = norm_lang or (info.language or "unknown").lower()
-        language_probability = float(info.language_probability) if info.language_probability is not None else 0.0
-        duration = float(info.duration) if info.duration is not None else 0.0
-
-        # Script normalization: If Kannada was spoken, ensure Devanagari is converted to native Kannada
-        if detected_language == "kn":
-            if re.search(r"[\u0900-\u097F]", transcript):
-                transcript = devanagari_to_kannada(transcript)
-            transcript = normalize_acronyms(transcript, "kn")
-        elif detected_language == "hi":
-            transcript = normalize_acronyms(transcript, "hi")
-
-        return transcript, detected_language, language_probability, duration
+        return transcript, selected_lang, language_probability, duration

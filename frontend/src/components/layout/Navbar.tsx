@@ -43,7 +43,10 @@ export function Navbar() {
             className="flex items-center justify-center h-full px-4 border-r border-border hover:bg-muted/50 transition-colors"
           >
             <LensMark className="h-6 w-6 text-foreground" />
-            <span className="ml-2 font-display font-bold text-sm tracking-tight hidden lg:inline">
+            <span
+              data-no-translate="true"
+              className="ml-2 font-display font-bold text-sm tracking-tight hidden lg:inline"
+            >
               LegalLens
             </span>
           </Link>
@@ -119,7 +122,10 @@ export function Navbar() {
           ))}
         </div>
         {time && (
-          <span className="font-mono text-[10px] text-muted-foreground font-semibold px-2 shrink-0 bg-background/80 rounded border border-border/40">
+          <span
+            data-no-translate="true"
+            className="font-mono text-[10px] text-muted-foreground font-semibold px-2 shrink-0 bg-background/80 rounded border border-border/40"
+          >
             {time}
           </span>
         )}

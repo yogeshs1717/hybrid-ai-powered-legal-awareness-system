@@ -56,10 +56,25 @@ export default {
         xl: "calc(var(--radius) + 4px)",
       },
       fontFamily: {
-        sans: ["'Plus Jakarta Sans'", "Inter", "ui-sans-serif", "system-ui", "sans-serif"],
-        display: ["'Plus Jakarta Sans'", "Inter", "ui-sans-serif", "sans-serif"],
+        sans: [
+          "'Plus Jakarta Sans'",
+          "Inter",
+          "'Noto Sans Devanagari'",
+          "'Noto Sans Kannada'",
+          "ui-sans-serif",
+          "system-ui",
+          "sans-serif",
+        ],
+        display: [
+          "'Plus Jakarta Sans'",
+          "Inter",
+          "'Noto Sans Devanagari'",
+          "'Noto Sans Kannada'",
+          "ui-sans-serif",
+          "sans-serif",
+        ],
         handwriting: ["Caveat", "cursive", "sans-serif"],
-        mono: ["'JetBrains Mono'", "'Space Mono'", "monospace"],
+        mono: ["'JetBrains Mono'", "'Space Mono'", "'Noto Sans Devanagari'", "'Noto Sans Kannada'", "monospace"],
       },
       boxShadow: {
         glow: "0 0 0 1px hsl(var(--primary) / 0.18), 0 20px 60px -20px hsl(var(--primary) / 0.35)",

@@ -44,12 +44,17 @@ function fakeMlClient(overrides = {}) {
 
 const VALID = { scenario: "Someone called pretending to be my bank and asked for the OTP then money went." };
 
-test("POST /api/analyze forwards to ML and returns the contract unchanged", async () => {
+test("POST /api/analyze forwards to ML and returns the contract with decoupled summary", async () => {
   const ml = fakeMlClient();
   const app = createApp({ mlClient: ml });
   const res = await request(app).post("/api/analyze").send(VALID);
   assert.strictEqual(res.status, 200);
-  assert.deepStrictEqual(res.body, ML_OK_BODY); // body unchanged
+  assert.deepStrictEqual(res.body.analysis, ML_OK_BODY.analysis);
+  assert.deepStrictEqual(res.body.legal_provisions, ML_OK_BODY.legal_provisions);
+  assert.strictEqual(res.body.disclaimer, ML_OK_BODY.disclaimer);
+  assert.strictEqual(res.body.original_query, VALID.scenario);
+  assert.strictEqual(res.body.normalized_query_en, VALID.scenario);
+  assert.ok(res.body.answer_en && Array.isArray(res.body.answer_en.what_to_do));
   assert.strictEqual(ml.calls.length, 1);
   // A UUID request_id was generated and forwarded to the ML service.
   assert.match(ml.calls[0].requestId, /^[0-9a-f-]{36}$/);

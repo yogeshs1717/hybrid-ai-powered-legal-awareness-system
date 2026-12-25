@@ -91,6 +91,17 @@ export function AnalysisStages() {
           );
         })}
       </div>
+
+      {/* Skeleton preview matching the upcoming summary & provision cards */}
+      <div aria-hidden="true" className="mt-6 space-y-2.5 border-t border-border/60 pt-4 animate-pulse">
+        <div className="h-3 w-1/3 rounded bg-muted" />
+        <div className="h-4 w-full rounded bg-muted/80" />
+        <div className="h-4 w-5/6 rounded bg-muted/80" />
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          <div className="h-8 rounded-lg bg-muted/70" />
+          <div className="h-8 rounded-lg bg-muted/70" />
+        </div>
+      </div>
     </div>
   );
 }

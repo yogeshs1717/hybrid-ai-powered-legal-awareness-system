@@ -134,6 +134,21 @@ test("Voice input workflow: Explicit language hint in request body is honored", 
   assert.ok(ml.calls[0].scenario.length >= 10);
 });
 
+test("Regression test: Short Indic translation under 20 chars does not violate ML min length", async () => {
+  const ml = fakeMlClient();
+  const app = createApp({ mlClient: ml });
+
+  // Exactly 20 Kannada chars: ML expects >= 20 chars
+  const shortKannada = "ನನ್ನ ಹಣ ಕಡಿತವಾಗಿದೆ ಸಹಾಯ";
+  const res = await request(app)
+    .post("/api/analyze")
+    .send({ scenario: shortKannada });
+
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(ml.calls.length, 1);
+  assert.ok(ml.calls[0].scenario.length >= 20);
+});
+
 test("Regression test: Transcripts under 20 characters are rejected with HTTP 400", async () => {
   const ml = fakeMlClient();
   const app = createApp({ mlClient: ml });

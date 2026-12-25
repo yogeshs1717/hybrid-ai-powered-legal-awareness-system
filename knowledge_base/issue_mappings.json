@@ -1745,6 +1745,18 @@
           "section_id": "12",
           "provision_relevance_rationale": "Payment of statutory minimum wage rates without unauthorized deferral",
           "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "17",
+          "provision_relevance_rationale": "Mandates statutory time limit for monthly wage disbursement (before the expiry of the 7th day after the wage period).",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "45",
+          "provision_relevance_rationale": "Empowers Labour Authorities to adjudicate claims for delayed or unpaid wages with statutory compensation.",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
         }
       ]
     },
@@ -1795,6 +1807,24 @@
           "section_id": "art_7",
           "provision_relevance_rationale": "Three-year statutory limitation period for filing suits for wages",
           "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "17",
+          "provision_relevance_rationale": "Mandates timely payment of wages and disbursement of all dues within two working days upon separation.",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "6",
+          "provision_relevance_rationale": "Mandates strict payment of statutory minimum wage rates without unauthorized non-payment.",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "45",
+          "provision_relevance_rationale": "Empowers Labour Authority to hear and decide claims regarding non-payment of wages and award compensation.",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
         }
       ]
     },
@@ -1825,6 +1855,18 @@
           "act_id": "payment_of_wages_act_1936",
           "section_id": "15",
           "provision_relevance_rationale": "Claim before Authority for recovery of unauthorized deductions with compensation",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "18",
+          "provision_relevance_rationale": "Provides exhaustive statutory list of permissible deductions from wages and prohibits unauthorized cuts.",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "21",
+          "provision_relevance_rationale": "Restricts deductions for damage or loss and mandates prior opportunity to show cause.",
           "relevance_classification": "DIRECTLY_APPLICABLE"
         }
       ]
@@ -1859,6 +1901,18 @@
           "section_id": "22",
           "provision_relevance_rationale": "Penalties for paying less than minimum rates of wages with imprisonment up to 6 months",
           "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "6",
+          "provision_relevance_rationale": "Mandates employer obligation to pay minimum rates of wages fixed by appropriate government.",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "45",
+          "provision_relevance_rationale": "Statutory claims procedure before Authority for underpayment below statutory minimum wage.",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
         }
       ]
     },
@@ -1885,6 +1939,12 @@
           "act_id": "payment_of_wages_act_1936",
           "section_id": "15",
           "provision_relevance_rationale": "Statutory claim before Authority for withheld overtime wages",
+          "relevance_classification": "DIRECTLY_APPLICABLE"
+        },
+        {
+          "act_id": "code_on_wages_2019",
+          "section_id": "14",
+          "provision_relevance_rationale": "Mandates payment of overtime wages at not less than twice the normal rate of wages for excess hours worked.",
           "relevance_classification": "DIRECTLY_APPLICABLE"
         }
       ]

@@ -51,7 +51,8 @@ class TestSpeechServiceHealth(unittest.TestCase):
             data = response.json()
             self.assertEqual(data["status"], "ok")
             self.assertEqual(data["service"], "speech-service")
-            self.assertEqual(data["model_size"], "small")
+            self.assertEqual(data["model_size"], "large-v3-turbo")
+            self.assertFalse(data["model_size"].endswith(".en"))
             self.assertEqual(data["device"], "cpu")
             self.assertEqual(data["compute_type"], "int8")
             self.assertTrue(data["model_loaded"])
@@ -89,6 +90,7 @@ class TestSpeechServiceTranscribe(unittest.TestCase):
 
             response = self.client.post(
                 "/transcribe",
+                data={"language": "en"},
                 files={"file": ("recording.wav", self.wav_bytes, "audio/wav")},
             )
             self.assertEqual(response.status_code, 200)
@@ -111,6 +113,7 @@ class TestSpeechServiceTranscribe(unittest.TestCase):
 
             response = self.client.post(
                 "/transcribe",
+                data={"language": "hi"},
                 files={"file": ("recording.webm", self.wav_bytes, "audio/webm")},
             )
             self.assertEqual(response.status_code, 200)
@@ -132,6 +135,7 @@ class TestSpeechServiceTranscribe(unittest.TestCase):
 
             response = self.client.post(
                 "/transcribe",
+                data={"language": "kn"},
                 files={"file": ("recording.ogg", self.wav_bytes, "audio/ogg")},
             )
             self.assertEqual(response.status_code, 200)
@@ -145,6 +149,7 @@ class TestSpeechServiceTranscribe(unittest.TestCase):
         with patch.object(transcriber, "_model", new=MagicMock()):
             response = self.client.post(
                 "/transcribe",
+                data={"language": "en"},
                 files={"file": ("empty.wav", b"", "audio/wav")},
             )
             self.assertEqual(response.status_code, 400)
@@ -156,6 +161,7 @@ class TestSpeechServiceTranscribe(unittest.TestCase):
         with patch.object(transcriber, "_model", new=MagicMock()):
             response = self.client.post(
                 "/transcribe",
+                data={"language": "en"},
                 files={"file": ("document.pdf", b"%PDF-1.4 dummy", "application/pdf")},
             )
             self.assertEqual(response.status_code, 400)
@@ -170,6 +176,7 @@ class TestSpeechServiceTranscribe(unittest.TestCase):
             oversized_bytes = b"\x00" * 500
             response = self.client.post(
                 "/transcribe",
+                data={"language": "en"},
                 files={"file": ("big.wav", oversized_bytes, "audio/wav")},
             )
             self.assertEqual(response.status_code, 413)
@@ -187,6 +194,7 @@ class TestSpeechServiceTranscribe(unittest.TestCase):
 
             response = self.client.post(
                 "/transcribe",
+                data={"language": "hi"},
                 files={"file": ("corrupt.wav", self.wav_bytes, "audio/wav")},
             )
             self.assertEqual(response.status_code, 400)
@@ -198,11 +206,54 @@ class TestSpeechServiceTranscribe(unittest.TestCase):
         with patch.object(transcriber, "_model", new=None):
             response = self.client.post(
                 "/transcribe",
+                data={"language": "kn"},
                 files={"file": ("recording.wav", self.wav_bytes, "audio/wav")},
             )
             self.assertEqual(response.status_code, 503)
             data = response.json()
             self.assertIn("not loaded", data["detail"].lower())
+
+    def test_transcribe_rejects_auto_and_unsupported_languages(self):
+        """POST /transcribe rejects 'auto', unsupported codes (e.g. 'ur'), or missing language with 400."""
+        with patch.object(transcriber, "_model", new=MagicMock()):
+            for bad_lang in ("auto", "ur", "ta", ""):
+                response = self.client.post(
+                    "/transcribe",
+                    data={"language": bad_lang},
+                    files={"file": ("recording.wav", self.wav_bytes, "audio/wav")},
+                )
+                self.assertEqual(response.status_code, 400, f"Expected 400 for language={bad_lang!r}")
+
+    def test_transcribe_script_guard_rejects_arabic_for_hindi(self):
+        """Script guard prevents Arabic/Urdu script from ever reaching the user."""
+        from app.transcriber import ScriptValidationError, validate_transcript_script
+
+        err = validate_transcript_script("میرا چالان غلط کٹا ہے", "hi")
+        self.assertIsNotNone(err)
+        self.assertIn("Arabic/Urdu", err)
+
+        kn_err = validate_transcript_script("This is completely English garbage", "kn")
+        self.assertIsNotNone(kn_err)
+        self.assertIn("Kannada", kn_err)
+
+        self.assertIsNone(validate_transcript_script("मेरा चालान गलत कटा है", "hi"))
+        self.assertIsNone(validate_transcript_script("ನನ್ನ ಬೈಕ್ ಕೀ ತೆಗೆದುಕೊಂಡರು OTP ಕೇಳಿದರು", "kn"))
+
+        with patch.object(transcriber, "_model", new=MagicMock()), \
+             patch.object(
+                 transcriber,
+                 "transcribe",
+                 side_effect=ScriptValidationError(
+                     "Speech recognition produced unexpected Arabic/Urdu script instead of Devanagari Hindi."
+                 ),
+             ):
+            response = self.client.post(
+                "/transcribe",
+                data={"language": "hi"},
+                files={"file": ("recording.wav", self.wav_bytes, "audio/wav")},
+            )
+            self.assertEqual(response.status_code, 422)
+            self.assertIn("Arabic/Urdu", response.json()["detail"])
 
 
 
@@ -210,29 +261,46 @@ class TestScriptNormalization(unittest.TestCase):
     """Tests for script conversion, repetition cleaning, and Indic acronym normalization."""
 
     def test_devanagari_to_kannada_conversion(self):
+        import unicodedata
         from app.transcriber import devanagari_to_kannada
-        dev_sample = "नन्ना खातिंदा हना कदितगून्दिदे"
+        dev_sample = "नन्ना खातिंदा हना कदितगून्दिदे ऑनलाइन कॉल बँक"
         kn_result = devanagari_to_kannada(dev_sample)
-        # Should convert to Kannada script (U+0C80 to U+0CFF)
+        # Should convert to valid assigned Kannada script without unassigned codepoints
         self.assertTrue(any(0x0C80 <= ord(ch) <= 0x0CFF for ch in kn_result))
         self.assertFalse(any(0x0900 <= ord(ch) <= 0x097F for ch in kn_result))
+        self.assertFalse(any(unicodedata.category(ch) == "Cn" for ch in kn_result))
 
     def test_clean_repetitions(self):
+        import time
         from app.transcriber import clean_repetitions
         stutter = "ಸಾರಿಲಿಲಿಲಿಲಿಲಿಲಿಲಿಲಿಲಿಲಿ"
         cleaned = clean_repetitions(stutter)
         self.assertLess(len(cleaned), len(stutter))
         self.assertIn("ಸಾರಿಲಿ", cleaned)
+        # Preserve numeric quantities like 50000 and 10000
+        self.assertEqual(clean_repetitions("Rs 50000 and 10000 debited"), "Rs 50000 and 10000 debited")
+        # Multi-word repetition loop
+        self.assertEqual(clean_repetitions("thank you thank you thank you thank you"), "thank you")
+        # Must remain linear-time on long unspaced strings (no ReDoS)
+        t0 = time.monotonic()
+        res = clean_repetitions("abcdefghijklmnopqrstuvwxyz" * 20)
+        self.assertLess(time.monotonic() - t0, 0.2)
+        self.assertTrue(len(res) > 0)
 
     def test_normalize_acronyms(self):
         from app.transcriber import normalize_acronyms
-        hi_text = "मेरे खाते से बिना किसी ओटीपी के पैसे कट गए"
+        hi_text = "मेरे खाते से बिना किसी ओटीपी के पैसे कट गए और यूपीआई पिन मांगा"
         hi_norm = normalize_acronyms(hi_text, "hi")
         self.assertIn("ओटीपी (OTP)", hi_norm)
+        self.assertIn("यूपीआई (UPI)", hi_norm)
+        self.assertIn("पिन (PIN)", hi_norm)
 
-        kn_text = "ನನ್ನ ಖಾತೆಯಿಂದ ಯಾವುದೇ ಒಟಿಪಿ ಇಲ್ಲದೆ ಹಣ ಕಡಿತಗೊಂಡಿದೆ"
+        kn_text = "ನನ್ನ ಖಾತೆಯಿಂದ ಯಾವುದೇ ಒಟಿಪಿ ಇಲ್ಲದೆ ಹಣ ಕಡಿತಗೊಂಡಿದೆ ಮತ್ತು ಯುಪಿಐ ಪಿನ್ ಕೇಳಿದರು"
         kn_norm = normalize_acronyms(kn_text, "kn")
         self.assertIn("ಒಟಿಪಿ (OTP)", kn_norm)
+        self.assertIn("ಯುಪಿಐ (UPI)", kn_norm)
+        self.assertIn("ಪಿನ್ (PIN)", kn_norm)
+        self.assertIn("ಒಟಿಪಿ (OTP)", normalize_acronyms("ನನ್ನ ಖಾತೆಯಿಂದ ಉತಿಪೀ ಇಲ್ಲದೆ ಹಣ ಕಡಿತವಾಗಿದೆ", "kn"))
 
 
 if __name__ == "__main__":

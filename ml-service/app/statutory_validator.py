@@ -67,7 +67,10 @@ def evaluate_statutory_provision(
     section_id: str,
 ) -> ValidationResult:
     """Evaluate essential statutory ingredients for a specific provision against scenario facts."""
-    s_lower = scenario_text.lower()
+    from app.multilingual import detect_language_and_script
+
+    lang_info = detect_language_and_script(scenario_text)
+    s_lower = lang_info.canonical_text.lower()
     act = act_id.lower()
     sec = str(section_id).lower()
 

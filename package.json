@@ -11,6 +11,9 @@
     "dev:speech": "node scripts/dev-services.js --speech",
     "dev:gateway": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
-    "dev:all": "node scripts/dev-services.js --all"
+    "dev:all": "node scripts/dev-services.js --all",
+    "test:all": "bash scripts/run_tests.sh",
+    "test:nlp": "bash scripts/run_tests.sh --nlp-only",
+    "test:e2e": "bash scripts/run_tests.sh --e2e-only"
   }
 }

@@ -17,7 +17,7 @@ function scenarioHash(scenario) {
 
 // Build the anonymized log record from the ML response. Defensive: never
 // touches scenario text; only reads the structured analysis fields.
-function buildLogRecord({ requestId, scenario, statusCode, mlBody }) {
+function buildLogRecord({ requestId, scenario, statusCode, mlBody, language = "en" }) {
   const analysis = (mlBody && mlBody.analysis) || {};
   const domain = analysis.domain || {};
   const issue = analysis.issue || {};
@@ -31,7 +31,7 @@ function buildLogRecord({ requestId, scenario, statusCode, mlBody }) {
     issue_similarity_score:
       typeof issue.similarity_score === "number" ? issue.similarity_score : null,
     legal_information_status: (mlBody && mlBody.legal_information_status) || null,
-    language: "en", // Phase 1 is English-only (CLAUDE.md 11.2)
+    language: language || "en",
     scenario_sha256: scenarioHash(scenario), // dedup only
   };
 }
