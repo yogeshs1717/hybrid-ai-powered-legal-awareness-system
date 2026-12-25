@@ -4,6 +4,7 @@ import type {
 } from "./types.ts";
 import type { IssueDetectionResult } from "./issueDetector.ts";
 import type { LegalIntelligenceResult } from "./legalEngine.ts";
+import { evaluateScenario } from "./scenarioValidator.ts";
 
 export const DOMAIN_DISPLAY_NAMES: Record<string, string> = {
   cyber_fraud: "Cyber Fraud",
@@ -54,9 +55,48 @@ export function buildAnalyzeResponse(
     is_code_mixed?: boolean;
   },
 ): AnalyzeResponse {
+  const evaluation = evaluateScenario(scenarioText, domainPred, issueDet);
+  if (!evaluation.is_valid) {
+    const fallbackMsg = evaluation.fallback_message || DEFAULT_CLARIFICATION;
+    return {
+      success: true,
+      request_id: requestId,
+      analysis: {
+        domain: {
+          id: "unknown",
+          display_name: "Unrecognized Legal Scenario",
+          confidence: 0,
+          confidence_label: "Low",
+        },
+        issue: {
+          id: null,
+          display_name: null,
+          similarity_score: null,
+          issue_match_reason: null,
+        },
+        scenario_signals: [],
+      },
+      legal_provisions: [],
+      legal_information_status: "unknown_scenario",
+      action_steps: [],
+      portals: [],
+      low_confidence_warning: true,
+      needs_clarification: true,
+      clarification_question: fallbackMsg,
+      is_valid_scenario: false,
+      fallback_message: fallbackMsg,
+      detected_language: languageInfo?.detected_language || "en",
+      language_confidence: languageInfo?.language_confidence || 1.0,
+      detected_script: languageInfo?.detected_script || "Latin",
+      is_code_mixed: languageInfo?.is_code_mixed || false,
+      disclaimer: DISCLAIMER,
+    };
+  }
+
+  const effectiveIssue = evaluation.effective_issue;
   const confLabel = confidenceLabel(domainPred.confidence);
   const lowConfidence =
-    domainPred.confidence < 0.60 || issueDet === null;
+    domainPred.confidence < 0.60 || effectiveIssue === null;
   const needsClarification = lowConfidence;
 
   let clarificationQ: string | null = null;
@@ -79,21 +119,24 @@ export function buildAnalyzeResponse(
         confidence_label: confLabel,
       },
       issue: {
-        id: issueDet ? issueDet.issue_id : null,
-        display_name: issueDet ? issueDet.display_name : null,
-        similarity_score: issueDet ? issueDet.similarity_score : null,
-        issue_match_reason: issueDet ? issueDet.issue_match_reason : null,
+        id: effectiveIssue ? effectiveIssue.issue_id : null,
+        display_name: effectiveIssue ? effectiveIssue.display_name : null,
+        similarity_score: effectiveIssue ? effectiveIssue.similarity_score : null,
+        issue_match_reason: effectiveIssue ? effectiveIssue.issue_match_reason : null,
       },
-      scenario_signals: issueDet ? issueDet.scenario_signals : [],
+      scenario_signals: effectiveIssue ? effectiveIssue.scenario_signals : [],
     },
-    legal_provisions: intelligence.legal_provisions,
-    legal_information_status: intelligence.legal_information_status,
-    action_steps: intelligence.action_steps,
-    portals: intelligence.portals,
+    legal_provisions: effectiveIssue ? intelligence.legal_provisions : [],
+    legal_information_status: effectiveIssue
+      ? intelligence.legal_information_status
+      : "no_verified_provision_available",
+    action_steps: effectiveIssue ? intelligence.action_steps : [],
+    portals: effectiveIssue ? intelligence.portals : [],
     low_confidence_warning: lowConfidence,
     needs_clarification: needsClarification,
     clarification_question: clarificationQ,
     is_valid_scenario: true,
+    fallback_message: null,
     historical_law_note: intelligence.historical_law_note,
     detected_language: languageInfo?.detected_language || "en",
     language_confidence: languageInfo?.language_confidence || 1.0,
