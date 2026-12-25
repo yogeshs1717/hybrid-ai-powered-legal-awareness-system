@@ -8,9 +8,9 @@ export function extractTokens(
   text: string,
   stopWords?: Set<string>,
 ): string[] {
-  const clean = preprocessText(text);
-  // Match scikit-learn r"(?u)\b\w\w+\b"
-  const rawWords = clean.match(/\b\w\w+\b/g) || [];
+  const clean = preprocessText(text.normalize("NFC"));
+  // Match Unicode letters+combining marks (supports Latin, Devanagari, and Kannada)
+  const rawWords = clean.match(/[\p{L}\p{M}]{2,}/gu) || [];
   const words = stopWords
     ? rawWords.filter((w) => !stopWords.has(w))
     : rawWords;

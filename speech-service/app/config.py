@@ -74,8 +74,10 @@ ALLOWED_MIME_TYPES: Set[str] = {
     "application/octet-stream",  # Often sent by browsers when recording blobs
 }
 
-# CORS origins: restrict to local development frontend and backend gateway
+# CORS origins: allow production LegalLens domain plus local dev frontends
 _DEFAULT_CORS = [
+    "https://legallens.shreeharsha.online",
+    "https://www.legallens.shreeharsha.online",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
     "http://localhost:5000",

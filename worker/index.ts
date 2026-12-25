@@ -16,12 +16,73 @@ const DOMAINS = Object.entries(DOMAIN_DISPLAY_NAMES).map(([id, display_name]) =>
   display_name,
 }));
 
-function corsHeaders(origin: string = "*"): HeadersInit {
+const DEFAULT_ALLOWED_ORIGINS = new Set([
+  "https://legallens.shreeharsha.online",
+  "https://www.legallens.shreeharsha.online",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+]);
+
+function corsHeaders(origin: string | null, env?: Env): HeadersInit {
+  const extra = (env?.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allowed = new Set([...DEFAULT_ALLOWED_ORIGINS, ...extra]);
+  const isLocalDev =
+    typeof origin === "string" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  const allowOrigin =
+    origin && (allowed.has(origin) || isLocalDev)
+      ? origin
+      : "https://legallens.shreeharsha.online";
   return {
-    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Vary": "Origin",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
   };
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+const ARABIC_URDU_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const KANNADA_RE = /[\u0C80-\u0CFF]/g;
+const DEVANAGARI_RE = /[\u0900-\u097F]/g;
+
+function validateEdgeTranscriptScript(transcript: string, lang: string): string | null {
+  if (!transcript || !transcript.trim()) return null;
+  if (ARABIC_URDU_RE.test(transcript)) {
+    return lang === "hi"
+      ? "Speech recognition produced unexpected Arabic/Urdu script instead of Devanagari Hindi. Please speak clearly in Hindi and try again."
+      : `Speech recognition produced unexpected Arabic/Urdu script for '${lang}'. Please try again.`;
+  }
+  if (lang === "kn") {
+    const knMatches = transcript.match(KANNADA_RE) || [];
+    const latinMatches = transcript.replace(/\b(OTP|FIR|ATM|UPI|KYC|SMS|PIN|RC|DL|PUC|MVA)\b/g, "").match(/[a-zA-Z]/g) || [];
+    const total = knMatches.length + latinMatches.length;
+    if ((knMatches.length === 0 && latinMatches.length > 0) || (total > 0 && knMatches.length / total < 0.6)) {
+      return "Could not capture clear Kannada script from your recording. Please speak clearly in Kannada and try again.";
+    }
+  }
+  if (lang === "hi") {
+    const hiMatches = transcript.match(DEVANAGARI_RE) || [];
+    const latinMatches = transcript.replace(/\b(OTP|FIR|ATM|UPI|KYC|SMS|PIN|RC|DL|PUC|MVA)\b/g, "").match(/[a-zA-Z]/g) || [];
+    const total = hiMatches.length + latinMatches.length;
+    if ((hiMatches.length === 0 && latinMatches.length > 0) || (total > 0 && hiMatches.length / total < 0.5)) {
+      return "Could not capture clear Hindi Devanagari script from your recording. Please speak clearly in Hindi and try again.";
+    }
+  }
+  return null;
 }
 
 export default {
@@ -32,33 +93,43 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
-        headers: corsHeaders(request.headers.get("Origin") || "*"),
+        headers: corsHeaders(request.headers.get("Origin"), env),
       });
     }
 
-    // Health check
+    // Health check — confirms Worker + models/KB load without exposing secrets
     if (url.pathname === "/api/health" && request.method === "GET") {
+      let modelsReady = false;
+      let kbCounts = { acts: 0, issues: 0 };
+      try {
+        const loaded = await loadModels(env);
+        modelsReady = Boolean(loaded.domainModel && loaded.issueModel && loaded.kb);
+        kbCounts = {
+          acts: Object.keys(loaded.kb.acts || {}).length,
+          issues: Object.keys(loaded.kb.issue_mappings || {}).length,
+        };
+      } catch {
+        modelsReady = false;
+      }
       return new Response(
         JSON.stringify({
           success: true,
+          ready: modelsReady,
           gateway: "ok",
           platform: "Cloudflare Edge",
           ml_service: {
-            reachable: true,
-            status: "ok",
+            reachable: modelsReady,
+            status: modelsReady ? "ok" : "degraded",
             classifier_mode: "trained",
             issue_detector_mode: "prototype_similarity",
-            knowledge_base: {
-              acts: 58,
-              sections: 84,
-              issues: 25,
-            },
+            knowledge_base: kbCounts,
           },
         }),
         {
+          status: modelsReady ? 200 : 503,
           headers: {
-            "Content-Type": "application/json",
-            ...corsHeaders(request.headers.get("Origin") || "*"),
+            "Content-Type": "application/json; charset=utf-8",
+            ...corsHeaders(request.headers.get("Origin"), env),
           },
         },
       );
@@ -71,7 +142,7 @@ export default {
         {
           headers: {
             "Content-Type": "application/json",
-            ...corsHeaders(request.headers.get("Origin") || "*"),
+            ...corsHeaders(request.headers.get("Origin"), env),
           },
         },
       );
@@ -101,7 +172,7 @@ export default {
                 status: 400,
                 headers: {
                   "Content-Type": "application/json; charset=utf-8",
-                  ...corsHeaders(request.headers.get("Origin") || "*"),
+                  ...corsHeaders(request.headers.get("Origin"), env),
                 },
               },
             );
@@ -113,7 +184,7 @@ export default {
             {
               headers: {
                 "Content-Type": "application/json; charset=utf-8",
-                ...corsHeaders(request.headers.get("Origin") || "*"),
+                ...corsHeaders(request.headers.get("Origin"), env),
               },
             },
           );
@@ -130,7 +201,7 @@ export default {
               status: 400,
               headers: {
                 "Content-Type": "application/json; charset=utf-8",
-                ...corsHeaders(request.headers.get("Origin") || "*"),
+                ...corsHeaders(request.headers.get("Origin"), env),
               },
             },
           );
@@ -143,7 +214,7 @@ export default {
             {
               headers: {
                 "Content-Type": "application/json; charset=utf-8",
-                ...corsHeaders(request.headers.get("Origin") || "*"),
+                ...corsHeaders(request.headers.get("Origin"), env),
               },
             },
           );
@@ -155,7 +226,7 @@ export default {
           {
             headers: {
               "Content-Type": "application/json; charset=utf-8",
-              ...corsHeaders(request.headers.get("Origin") || "*"),
+              ...corsHeaders(request.headers.get("Origin"), env),
             },
           },
         );
@@ -166,7 +237,7 @@ export default {
             status: 500,
             headers: {
               "Content-Type": "application/json; charset=utf-8",
-              ...corsHeaders(request.headers.get("Origin") || "*"),
+              ...corsHeaders(request.headers.get("Origin"), env),
             },
           },
         );
@@ -192,7 +263,7 @@ export default {
               status: 400,
               headers: {
                 "Content-Type": "application/json",
-                ...corsHeaders(request.headers.get("Origin") || "*"),
+                ...corsHeaders(request.headers.get("Origin"), env),
               },
             },
           );
@@ -210,7 +281,7 @@ export default {
               status: 400,
               headers: {
                 "Content-Type": "application/json",
-                ...corsHeaders(request.headers.get("Origin") || "*"),
+                ...corsHeaders(request.headers.get("Origin"), env),
               },
             },
           );
@@ -324,7 +395,7 @@ export default {
           finalResponse = await translateAnalyzeResponse(finalResponse, targetLang);
         }
 
-        const responseHeaders = new Headers(corsHeaders(request.headers.get("Origin") || "*"));
+        const responseHeaders = new Headers(corsHeaders(request.headers.get("Origin"), env));
         responseHeaders.set("Content-Type", "application/json; charset=utf-8");
         if (detectedScript !== "en") {
           responseHeaders.set("X-Detected-Language", detectedScript);
@@ -349,7 +420,7 @@ export default {
             status: 500,
             headers: {
               "Content-Type": "application/json",
-              ...corsHeaders(request.headers.get("Origin") || "*"),
+              ...corsHeaders(request.headers.get("Origin"), env),
             },
           },
         );
@@ -360,21 +431,22 @@ export default {
     if (url.pathname === "/speech/health" && request.method === "GET") {
       return new Response(
         JSON.stringify({
-          status: "ok",
+          status: env?.AI ? "ok" : "degraded",
           service: "Cloudflare Workers AI",
-          model_size: "openai/whisper",
+          model_size: "@cf/openai/whisper-large-v3-turbo",
+          model_loaded: Boolean(env?.AI),
           supported_languages: ["en", "hi", "kn"],
         }),
         {
           headers: {
-            "Content-Type": "application/json",
-            ...corsHeaders(request.headers.get("Origin") || "*"),
+            "Content-Type": "application/json; charset=utf-8",
+            ...corsHeaders(request.headers.get("Origin"), env),
           },
         },
       );
     }
 
-    // Speech transcribe endpoint
+    // Speech transcribe endpoint (Cloudflare Workers AI whisper-large-v3-turbo)
     if (url.pathname === "/speech/transcribe" && request.method === "POST") {
       try {
         const formData = await request.formData();
@@ -390,7 +462,7 @@ export default {
               status: 400,
               headers: {
                 "Content-Type": "application/json; charset=utf-8",
-                ...corsHeaders(request.headers.get("Origin") || "*"),
+                ...corsHeaders(request.headers.get("Origin"), env),
               },
             },
           );
@@ -403,45 +475,66 @@ export default {
               status: 400,
               headers: {
                 "Content-Type": "application/json; charset=utf-8",
-                ...corsHeaders(request.headers.get("Origin") || "*"),
+                ...corsHeaders(request.headers.get("Origin"), env),
               },
             },
           );
         }
 
-        // Use Cloudflare Workers AI Whisper if available
         if (env?.AI) {
           const arrayBuffer = await file.arrayBuffer();
-          const audio = Array.from(new Uint8Array(arrayBuffer));
-          const aiResult = await env.AI.run("@cf/openai/whisper", {
-            audio,
-            language: selectedLang,
-          });
-          const transcript = String(aiResult?.text || "").normalize("NFC").trim();
-          if (/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(transcript)) {
-            return new Response(
-              JSON.stringify({
-                error: "Speech recognition produced unexpected Arabic/Urdu script. Please speak clearly and try again.",
-              }),
-              {
+          const audioBase64 = arrayBufferToBase64(arrayBuffer);
+          const prompts: Record<string, string> = {
+            en: "Indian Motor Vehicles Act legal complaint.",
+            hi: "भारतीय मोटर वाहन अधिनियम कानूनी शिकायत।",
+            kn: "ಭಾರತೀಯ ಮೋಟಾರು ವಾಹನ ಕಾಯ್ದೆ ಕಾನೂನು ದೂರು.",
+          };
+
+          const runWhisper = async (usePrompt: boolean) => {
+            return await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
+              audio: audioBase64,
+              language: selectedLang,
+              task: "transcribe",
+              vad_filter: true,
+              condition_on_previous_text: false,
+              beam_size: 5,
+              hallucination_silence_threshold: 1.0,
+              ...(usePrompt ? { initial_prompt: prompts[selectedLang] } : {}),
+            });
+          };
+
+          let aiResult = await runWhisper(true);
+          let transcript = String(aiResult?.text || "").normalize("NFC").trim();
+          let scriptErr = validateEdgeTranscriptScript(transcript, selectedLang);
+
+          if (scriptErr) {
+            aiResult = await runWhisper(false);
+            transcript = String(aiResult?.text || "").normalize("NFC").trim();
+            scriptErr = validateEdgeTranscriptScript(transcript, selectedLang);
+            if (scriptErr) {
+              return new Response(JSON.stringify({ error: scriptErr }), {
                 status: 422,
                 headers: {
                   "Content-Type": "application/json; charset=utf-8",
-                  ...corsHeaders(request.headers.get("Origin") || "*"),
+                  ...corsHeaders(request.headers.get("Origin"), env),
                 },
-              },
-            );
+              });
+            }
           }
+
+          const info = aiResult?.transcription_info || {};
           return new Response(
             JSON.stringify({
               transcript,
               language: selectedLang,
-              language_probability: 0.95,
+              language_probability:
+                typeof info.language_probability === "number" ? info.language_probability : 0.95,
+              duration: typeof info.duration === "number" ? info.duration : undefined,
             }),
             {
               headers: {
                 "Content-Type": "application/json; charset=utf-8",
-                ...corsHeaders(request.headers.get("Origin") || "*"),
+                ...corsHeaders(request.headers.get("Origin"), env),
               },
             },
           );
@@ -454,8 +547,8 @@ export default {
           {
             status: 503,
             headers: {
-              "Content-Type": "application/json",
-              ...corsHeaders(request.headers.get("Origin") || "*"),
+              "Content-Type": "application/json; charset=utf-8",
+              ...corsHeaders(request.headers.get("Origin"), env),
             },
           },
         );
@@ -465,8 +558,8 @@ export default {
           {
             status: 500,
             headers: {
-              "Content-Type": "application/json",
-              ...corsHeaders(request.headers.get("Origin") || "*"),
+              "Content-Type": "application/json; charset=utf-8",
+              ...corsHeaders(request.headers.get("Origin"), env),
             },
           },
         );

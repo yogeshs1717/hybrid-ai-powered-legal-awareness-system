@@ -79,7 +79,21 @@ function createApp({ mlClient = createMlClient() } = {}) {
   const app = express();
 
   app.use(helmet());
-  app.use(cors());
+  app.use(
+    cors({
+      origin(origin, callback) {
+        const isLocalDev =
+          typeof origin === "string" &&
+          /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+        if (!origin || isLocalDev || config.corsOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
+      methods: ["GET", "POST", "OPTIONS"],
+      allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    })
+  );
   app.use("/api/translate", express.json({ limit: "256kb" }));
   app.use(express.json({ limit: "16kb" }));
   app.use(morgan("tiny")); // access log: method/url/status/time — no body, no PII
@@ -123,7 +137,12 @@ function createApp({ mlClient = createMlClient() } = {}) {
     } catch (_e) {
       ml = { reachable: false };
     }
-    res.json({ success: true, gateway: "ok", ml_service: ml });
+    res.status(ml.reachable ? 200 : 503).json({
+      success: true,
+      ready: ml.reachable,
+      gateway: "ok",
+      ml_service: ml,
+    });
   });
 
   app.get("/api/domains", (_req, res) => {

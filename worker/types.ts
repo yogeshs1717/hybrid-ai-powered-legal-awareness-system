@@ -118,4 +118,5 @@ export interface Env {
   ASSETS: Fetcher;
   AI?: any;
   ENVIRONMENT?: string;
+  ALLOWED_ORIGINS?: string;
 }
