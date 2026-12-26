@@ -8,9 +8,10 @@ const { v4: uuidv4 } = require("uuid");
 
 const config = require("./config");
 const { validateAnalyzeInput } = require("./validate");
-const { analyzeRateLimiter } = require("./rateLimiter");
-const { buildLogRecord, logAnalysis } = require("./logger");
+const { analyzeRateLimiter, compareRateLimiter } = require("./rateLimiter");
+const { buildLogRecord, logAnalysis, scenarioHash } = require("./logger");
 const { createMlClient } = require("./mlClient");
+const { createLlmComparer, VALID_PROVIDER_IDS, VALID_LANGUAGES } = require("./llmCompare");
 const { translateText, translateArray, detectScript, translateAnalyzeResponse } = require("./translator");
 
 // The five approved Phase 1 domains (CLAUDE.md Section 3.1). Display metadata
@@ -74,8 +75,8 @@ function buildDriverAnswerEn(mlData) {
   };
 }
 
-// App factory. `mlClient` is injectable for testing; defaults to the real one.
-function createApp({ mlClient = createMlClient() } = {}) {
+// App factory. `mlClient` and `llmComparer` are injectable for testing.
+function createApp({ mlClient = createMlClient(), llmComparer = createLlmComparer() } = {}) {
   const app = express();
 
   app.use(helmet());
@@ -147,6 +148,95 @@ function createApp({ mlClient = createMlClient() } = {}) {
 
   app.get("/api/domains", (_req, res) => {
     res.json({ success: true, domains: DOMAINS });
+  });
+
+  // External LLM comparison availability metadata (never leaks API keys).
+  app.get("/api/compare-llm/providers", (_req, res) => {
+    res.json({
+      success: true,
+      providers: llmComparer.getProviders(),
+    });
+  });
+
+  // Side-by-side LLM comparison endpoint for the exact same user situation.
+  app.post("/api/compare-llm", compareRateLimiter, async (req, res) => {
+    const requestId = req.requestId;
+    const body = req.body || {};
+    const provider =
+      typeof body.provider === "string" ? body.provider.toLowerCase().trim() : "";
+    const query = typeof body.query === "string" ? body.query.normalize("NFC").trim() : "";
+    const rawLang =
+      typeof body.language === "string" ? body.language.toLowerCase().trim() : "en";
+    const language = Object.prototype.hasOwnProperty.call(VALID_LANGUAGES, rawLang)
+      ? rawLang
+      : null;
+
+    if (!provider || !VALID_PROVIDER_IDS.includes(provider)) {
+      return res.status(400).json({
+        error: "Unsupported provider. Expected one of: gemini, openai, anthropic, openrouter.",
+      });
+    }
+
+    if (!query) {
+      return res.status(400).json({
+        error: "Query is required and cannot be empty.",
+      });
+    }
+
+    if (query.length > 3000) {
+      return res.status(400).json({
+        error: "Query exceeds maximum allowed length of 3000 characters.",
+      });
+    }
+
+    if (!language) {
+      return res.status(400).json({
+        error: "Unsupported language. Expected one of: en, kn, hi.",
+      });
+    }
+
+    try {
+      const result = await llmComparer.compareOne({
+        provider,
+        query,
+        language,
+      });
+
+      // Anonymized logging — never logs raw query text.
+      console.log(
+        JSON.stringify({
+          type: "llm_compare",
+          request_id: requestId,
+          timestamp: new Date().toISOString(),
+          provider: result.provider,
+          model: result.model,
+          language,
+          latencyMs: result.latencyMs,
+          status: 200,
+          query_sha256: scenarioHash(query),
+        })
+      );
+
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      return res.status(200).json(result);
+    } catch (err) {
+      const status = err?.statusCode || 502;
+      console.log(
+        JSON.stringify({
+          type: "llm_compare",
+          request_id: requestId,
+          timestamp: new Date().toISOString(),
+          provider,
+          language,
+          latencyMs: err?.latencyMs ?? 0,
+          status,
+          query_sha256: scenarioHash(query),
+        })
+      );
+      return res.status(status).json({
+        error: err?.message || "Failed to compare with external LLM.",
+      });
+    }
   });
 
   // Translation endpoint for dynamic text or structured response translation (English, Hindi, Kannada)

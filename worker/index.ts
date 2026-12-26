@@ -10,6 +10,14 @@ import {
   translateArray,
   translateAnalyzeResponse,
 } from "./translator.ts";
+import {
+  listEdgeProviders,
+  compareWithEdgeLlm,
+  VALID_PROVIDERS,
+  VALID_LANGUAGES,
+  type LlmProviderId,
+  type LlmLanguage,
+} from "./llmCompare.ts";
 
 const DOMAINS = Object.entries(DOMAIN_DISPLAY_NAMES).map(([id, display_name]) => ({
   id,
@@ -146,6 +154,119 @@ export default {
           },
         },
       );
+    }
+
+    // External LLM comparison providers metadata
+    if (url.pathname === "/api/compare-llm/providers" && request.method === "GET") {
+      return new Response(
+        JSON.stringify({ success: true, providers: listEdgeProviders(env) }),
+        {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            ...corsHeaders(request.headers.get("Origin"), env),
+          },
+        },
+      );
+    }
+
+    // External LLM side-by-side comparison endpoint
+    if (url.pathname === "/api/compare-llm" && request.method === "POST") {
+      try {
+        const body: any = await request.json();
+        const provider =
+          typeof body?.provider === "string" ? body.provider.toLowerCase().trim() : "";
+        const query =
+          typeof body?.query === "string" ? body.query.normalize("NFC").trim() : "";
+        const rawLang =
+          typeof body?.language === "string" ? body.language.toLowerCase().trim() : "en";
+
+        if (!provider || !VALID_PROVIDERS.includes(provider as LlmProviderId)) {
+          return new Response(
+            JSON.stringify({
+              error: "Unsupported provider. Expected one of: gemini, openai, anthropic, openrouter.",
+            }),
+            {
+              status: 400,
+              headers: {
+                "Content-Type": "application/json; charset=utf-8",
+                ...corsHeaders(request.headers.get("Origin"), env),
+              },
+            },
+          );
+        }
+
+        if (!query) {
+          return new Response(
+            JSON.stringify({
+              error: "Query is required and cannot be empty.",
+            }),
+            {
+              status: 400,
+              headers: {
+                "Content-Type": "application/json; charset=utf-8",
+                ...corsHeaders(request.headers.get("Origin"), env),
+              },
+            },
+          );
+        }
+
+        if (query.length > 3000) {
+          return new Response(
+            JSON.stringify({
+              error: "Query exceeds maximum allowed length of 3000 characters.",
+            }),
+            {
+              status: 400,
+              headers: {
+                "Content-Type": "application/json; charset=utf-8",
+                ...corsHeaders(request.headers.get("Origin"), env),
+              },
+            },
+          );
+        }
+
+        if (!Object.prototype.hasOwnProperty.call(VALID_LANGUAGES, rawLang)) {
+          return new Response(
+            JSON.stringify({
+              error: "Unsupported language. Expected one of: en, kn, hi.",
+            }),
+            {
+              status: 400,
+              headers: {
+                "Content-Type": "application/json; charset=utf-8",
+                ...corsHeaders(request.headers.get("Origin"), env),
+              },
+            },
+          );
+        }
+
+        const result = await compareWithEdgeLlm(
+          provider as LlmProviderId,
+          query,
+          rawLang as LlmLanguage,
+          env,
+        );
+        return new Response(JSON.stringify(result.body), {
+          status: result.status,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            ...corsHeaders(request.headers.get("Origin"), env),
+          },
+        });
+      } catch (err: any) {
+        return new Response(
+          JSON.stringify({
+            error: err?.message || "Failed to run external LLM comparison.",
+          }),
+          {
+            status: 500,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              ...corsHeaders(request.headers.get("Origin"), env),
+            },
+          },
+        );
+      }
     }
 
     // Translate endpoint

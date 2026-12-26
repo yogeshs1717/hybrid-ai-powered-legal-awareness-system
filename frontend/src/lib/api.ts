@@ -1,4 +1,10 @@
-import type { AnalyzeResponse } from "@/types/contract";
+import type {
+  AnalyzeResponse,
+  LlmCompareResponse,
+  LlmLanguage,
+  LlmProviderId,
+  LlmProviderInfo,
+} from "@/types/contract";
 
 /*
   Gateway client. Talks ONLY to the Node.js gateway (default same-origin /api,
@@ -122,4 +128,65 @@ export async function analyzeScenario(
         res.status,
       );
   }
+}
+
+export async function fetchLlmProviders(signal?: AbortSignal): Promise<LlmProviderInfo[]> {
+  const res = await fetch(`${BASE}/compare-llm/providers`, { signal });
+  if (!res.ok) {
+    throw new Error(`Could not load LLM providers (HTTP ${res.status}).`);
+  }
+  const body = (await res.json()) as { providers?: LlmProviderInfo[] };
+  return Array.isArray(body.providers) ? body.providers : [];
+}
+
+export async function compareWithLlm(
+  {
+    provider,
+    query,
+    language = "en",
+  }: {
+    provider: LlmProviderId;
+    query: string;
+    language?: LlmLanguage;
+  },
+  signal?: AbortSignal,
+): Promise<LlmCompareResponse> {
+  const timeoutMs = 28000;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  if (signal) {
+    signal.addEventListener("abort", () => controller.abort());
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/compare-llm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, query, language }),
+      signal: controller.signal,
+    });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") {
+      if (signal?.aborted) throw e;
+      throw new Error("LLM comparison timed out after 25 seconds. Please try again.");
+    }
+    throw new Error("Could not reach comparison service.");
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  if (res.ok) {
+    return (await res.json()) as LlmCompareResponse;
+  }
+
+  let message = "";
+  try {
+    const body = await res.json();
+    message = body?.error || body?.detail || "";
+  } catch {
+    /* ignore */
+  }
+  throw new Error(message || `LLM comparison failed (HTTP ${res.status}).`);
 }

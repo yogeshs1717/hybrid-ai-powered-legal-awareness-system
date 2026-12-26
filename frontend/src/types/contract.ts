@@ -116,3 +116,21 @@ export interface DomainSummary {
   id: string;
   display_name: string;
 }
+
+export type LlmProviderId = "gemini" | "openai" | "anthropic" | "openrouter";
+export type LlmLanguage = "en" | "kn" | "hi";
+
+export interface LlmProviderInfo {
+  provider: LlmProviderId;
+  label: string;
+  displayName: string;
+  model: string;
+  configured: boolean;
+}
+
+export interface LlmCompareResponse {
+  provider: LlmProviderId;
+  model: string;
+  response: string;
+  latencyMs: number;
+}

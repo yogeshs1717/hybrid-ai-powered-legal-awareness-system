@@ -17,4 +17,16 @@ const analyzeRateLimiter = rateLimit({
   },
 });
 
-module.exports = { analyzeRateLimiter };
+const compareRateLimiter = rateLimit({
+  windowMs: config.rateLimitWindowMs,
+  max: config.compareRateLimitMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: "rate_limited",
+    detail: "Too many comparison requests. Please try again in a minute.",
+  },
+});
+
+module.exports = { analyzeRateLimiter, compareRateLimiter };
